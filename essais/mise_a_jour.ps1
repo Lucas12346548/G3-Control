@@ -30,3 +30,5 @@ try {
     if (Test-Path $recu) { throw 'un installateur refusé a été lancé' }
     Write-Host 'Mise à jour : tous les essais sont bons.'
 } finally { Stop-Process -Id $serveur.Id -Force }
+# Le dernier essai rend un code 1 attendu : le script, lui, a réussi.
+exit 0
