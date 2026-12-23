@@ -1,7 +1,7 @@
 ; Installateur de G3 Control (logiciel indépendant pour la table MAONO G3).
 ; Il installe l'exécutable déjà compilé, sans modifier le logiciel.
 ; Compiler : ISCC.exe MAONO_G3_Control.iss   (après : python visuels.py)
-#define Version "2.1"
+#define Version "2.2"
 #define Exe "..\g3control\target\x86_64-pc-windows-gnu\release\g3control.exe"
 #ifndef CableUrl
   #define CableUrl "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"
@@ -478,7 +478,9 @@ begin
   Shown := 1000;
   ShowProgress;
   WizardForm.Update;
-  Exec(App, '--background', '', SW_SHOWNORMAL, ewNoWait, Code);
+  // Mise à jour demandée depuis le logiciel (/MAJ=1) : on rouvre sa fenêtre
+  if ExpandConstant('{param:MAJ|0}') = '1' then Exec(App, '', '', SW_SHOWNORMAL, ewNoWait, Code)
+  else Exec(App, '--background', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 function InitializeUninstall: Boolean;

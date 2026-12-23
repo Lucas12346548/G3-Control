@@ -4,7 +4,7 @@ name: Publier
 on:
   push:
     branches: [main]
-    paths: ['g3control/**', 'g3control-installeur/**', '.github/workflows/publier.yml']
+    paths: ['g3control/**', 'g3control-installeur/**', 'essais/**', '.github/workflows/publier.yml']
   workflow_dispatch:
 
 permissions:
@@ -20,6 +20,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mingw-w64
           rustup target add x86_64-pc-windows-gnu
+      - name: Clé publique de mise à jour
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::warning::Secret UPDATE_SIGNING_KEY absent : cette version ne se mettra pas à jour toute seule."
+            exit 0
+          fi
+          cle=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | sh essais/cle_publique.sh)
+          test ${#cle} -eq 128
+          echo "UPDATE_KEY=$cle" >> "$GITHUB_ENV"
+          echo "Mises à jour actives"
+      - name: Compiler la version d'essai (clé jetable, serveur local)
+        run: |
+          mkdir essai
+          openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out essai/cle.pem
+          UPDATE_KEY=$(sh essais/cle_publique.sh < essai/cle.pem) UPDATE_TEST_PORT=8765 CARGO_TARGET_DIR="$PWD/cible-essai" sh g3control/build.sh
+          cp cible-essai/x86_64-pc-windows-gnu/release/g3control.exe essai/
+          x86_64-w64-mingw32-gcc -static -s -o essai/faux.exe essais/faux_installateur.c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: essai
+          path: essai
       - name: Compiler
         run: sh g3control/build.sh
       - uses: actions/upload-artifact@v4
@@ -28,8 +51,21 @@ jobs:
           path: g3control/target/x86_64-pc-windows-gnu/release/g3control.exe
           if-no-files-found: error
 
-  publier:
+  essai:
     needs: logiciel
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: essai
+          path: essai
+      - name: Mise à jour sur un vrai Windows
+        shell: pwsh
+        run: ./essais/mise_a_jour.ps1
+
+  publier:
+    needs: [logiciel, essai]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -46,6 +82,14 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc g3control-installeur\MAONO_G3_Control.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fiche de mise à jour signée
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) { Write-Host 'Pas de clé : pas de fiche.'; exit 0 }
+          $version = (Select-String -Path g3control/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          ./g3control-installeur/fiche.ps1 -Installateur g3control-installeur/sortie/MAONO_G3_Control_Setup.exe -Version $version -Fiche g3control-installeur/sortie/g3control-update.txt
       - uses: actions/upload-artifact@v4
         with:
           name: installateur
@@ -64,4 +108,7 @@ jobs:
           fi
           # Les notes sont la partie "## Version X" de CHANGEMENTS.md
           awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
-          gh release create "v$version" --target "$GITHUB_SHA" --title "G3 Control $version" --notes-file notes.md g3control-installeur/sortie/MAONO_G3_Control_Setup.exe
+          fichiers=(g3control-installeur/sortie/MAONO_G3_Control_Setup.exe)
+          fiche=g3control-installeur/sortie/g3control-update.txt
+          if [ -f "$fiche" ]; then fichiers+=("$fiche"); fi
+          gh release create "v$version" --target "$GITHUB_SHA" --latest --title "G3 Control $version" --notes-file notes.md "${fichiers[@]}"

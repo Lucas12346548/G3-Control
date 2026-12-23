@@ -1,4 +1,5 @@
 //! L'interface : pages, boutons, faders et animations.
+use crate::update;
 use crate::engine::{self, Cmd, Shared};
 use crate::sound::*;
 use crate::{icons, tray};
@@ -706,6 +707,23 @@ fn settings(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
         ui.label(concat!("G3 Control, version ", env!("CARGO_PKG_VERSION"), ". Sans lien avec MAONO."));
         ui.label(format!("CPU {:.1} %   RAM privée {:.1} Mo (mesure toutes les 10 s)", s.cpu, s.ram));
         ui.label("Ferme MAONO Arena et les autres applis G3 avant d'utiliser G3 Control.");
+        if update::enabled() {
+            ui.horizontal(|ui| {
+                let state = update::state();
+                let (text, action) = match &state {
+                    update::State::Idle => ("Mises à jour".to_string(), "Rechercher"),
+                    update::State::Checking => ("Recherche en cours…".into(), ""),
+                    update::State::UpToDate => ("Tu as la dernière version.".into(), "Rechercher"),
+                    update::State::Available(v) => (format!("La version {v} est disponible."), "Installer"),
+                    update::State::Installing(v) => (format!("Installation de la version {v}…"), ""),
+                    update::State::Failed => ("Mise à jour impossible. Regarde ta connexion Internet.".into(), "Rechercher"),
+                };
+                ui.label(text);
+                if !action.is_empty() && flow_button(ui, action, "Version publiée sur GitHub") {
+                    if matches!(state, update::State::Available(_)) { update::install(); } else { update::look(); }
+                }
+            });
+        }
         ui.horizontal(|ui| if flow_button(ui, "Ouvrir le dossier du journal", "Ouvre le dossier des réglages et des journaux") { let _ = std::process::Command::new("explorer").arg(data_dir()).spawn(); });
         ui.collapsing("Diagnostic des voyants", |ui| match view.diag {
             None => if flow_button(ui, "Commencer (6 étapes)", "Teste les voyants Mute un par un") {
@@ -793,7 +811,16 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         if button(ui, stop, Id::new("stop"), BTN, Some(Icon::Stop), "Stop", TEXT).on_hover_text("Arrêter tous les sons").clicked() { cmds.push(Cmd::Stop); }
         let playing: Vec<_> = (0..4).filter(|&i| s.playing[i]).map(|i| pad_title(&s.p.pads[i], i)).collect();
         let text = if playing.is_empty() { s.msg.clone() } else { format!("Lecture : {}", playing.join(", ")) };
-        label(ui.painter(), pos2(stop.right() + 12.0, r.center().y), Align2::LEFT_CENTER, &text, 13.0, DIM, r.right() - stop.right() - 14.0);
+        // À droite, seulement quand une nouvelle version existe
+        let state = update::state();
+        let news = match &state { update::State::Available(v) => Some(format!("Installer la {v}")), update::State::Installing(v) => Some(format!("Installation de la {v}…")), _ => None };
+        let mut room = r.right() - stop.right() - 14.0;
+        if let Some(news) = news {
+            let b = Rect::from_min_size(pos2(r.right() - 190.0, r.top()), vec2(190.0, r.height()));
+            if button(ui, b, Id::new("maj"), ACCENT_BG, None, &news, ACCENT).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
+            room -= 200.0;
+        }
+        label(ui.painter(), pos2(stop.right() + 12.0, r.center().y), Align2::LEFT_CENTER, &text, 13.0, DIM, room);
     });
     egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
         let area = ui.max_rect();

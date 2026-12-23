@@ -7,6 +7,7 @@ mod render;
 mod sound;
 mod tray;
 mod ui;
+mod update;
 
 use engine::{Cmd, Shared};
 use sound::*;
@@ -184,6 +185,9 @@ fn main() {
         if let Ok(mut p) = read_profile(&path) { auto::restore(&mut p); let _ = write_profile(&path, &p); }
         return;
     }
+    // Second processus de mise à jour : il travaille puis s'arrête
+    if std::env::args().any(|a| a == "--maj-verifier") { std::process::exit(update::run_check()); }
+    if std::env::args().any(|a| a == "--maj-installer") { std::process::exit(update::run_install()); }
     let background = std::env::args().any(|a| a == "--background");
     let Some(event) = tray::single_instance(!background) else { return };
     let path = data_dir().join("profile.json");
@@ -201,6 +205,8 @@ fn main() {
     let (s2, p2) = (shared.clone(), proxy.clone());
     std::thread::spawn(move || engine::run(s2, rx, move || { let _ = p2.send_event(Wake::Changed); }));
     tray::spawn(event, shared.clone(), tx.clone(), proxy.clone(), ICON);
+    let p3 = Mutex::new(proxy.clone());
+    update::start(move || { let _ = p3.lock().unwrap().send_event(Wake::Changed); });
     let mut view = ui::View::default();
     // En arrière-plan, aucune interface n'est chargée tant qu'on ne la demande pas
     let mut gui = if background { None } else { Gui::new(&event_loop, &mut view) };

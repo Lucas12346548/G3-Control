@@ -102,7 +102,9 @@ Ils sont dans `%APPDATA%\g3control`. Le bouton "Ouvrir le dossier du journal" de
 
 ## Mises à jour
 
-Le logiciel ne se met pas à jour tout seul. Télécharge la nouvelle version et lance la. L'installateur ferme G3 Control et garde tes réglages. Les changements sont dans [CHANGEMENTS.md](CHANGEMENTS.md).
+Depuis la version 2.2, quand une nouvelle version sort, un bouton "Installer" apparaît dans le logiciel et dans le menu près de l'horloge. Le logiciel télécharge l'installateur, vérifie sa signature et son SHA-256, l'installe puis se rouvre. Tes réglages sont gardés.
+
+Il cherche 20 secondes après son lancement, puis une fois par jour, sur GitHub, dans un processus à part. Cette fonction est active seulement dans les versions publiées avec la clé de signature. Les changements sont dans [CHANGEMENTS.md](CHANGEMENTS.md).
 
 ## Compiler
 
@@ -121,6 +123,8 @@ L'installateur se compile ensuite avec [Inno Setup](https://jrsoftware.org/isinf
 1. Change le numéro dans `g3control/Cargo.toml`, `g3control/icon.rc` et `g3control-installeur/MAONO_G3_Control.iss`.
 2. Note les changements dans `CHANGEMENTS.md`.
 3. Envoie les changements sur la branche `main`. GitHub compile le logiciel et l'installateur, puis publie la version dans Releases avec les notes. Une version déjà publiée n'est pas remplacée.
+
+Pour la mise à jour automatique, ajoute une seule fois le secret `UPDATE_SIGNING_KEY` dans Settings, Secrets and variables, Actions. Sa valeur est une clé privée ECDSA P-256 au format PEM. Sans elle, la version sort quand même, mais elle ne se met pas à jour toute seule.
 
 ## Dossiers du dépôt
 

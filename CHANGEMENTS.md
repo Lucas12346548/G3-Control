@@ -1,5 +1,9 @@
 # Changements
 
+## Version 2.2
+1. Mise à jour automatique : quand une nouvelle version sort, un bouton "Installer" apparaît. Le logiciel télécharge, vérifie la signature, installe puis se rouvre. Rien ne s'ouvre tout seul pendant que tu joues. Active si la version a été publiée avec la clé de signature.
+2. La table, les faders et les commandes USB ne changent pas.
+
 ## Version 2.1
 1. Mémoire : fenêtre fermée, la liste des applications n'est relue que quand Windows signale un nouveau son, ou une fois par minute.
 2. Profils : "Exporter" crée un seul fichier MonG3.g3profil (réglages, lumières, volume du micro, sons), à copier sur une clé USB. "Importer" le reprend sur un autre PC et rechoisit un micro ou un casque qui porte un autre nom. Les anciens dossiers g3-profil s'importent encore en choisissant leur fichier profile.json.

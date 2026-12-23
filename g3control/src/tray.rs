@@ -33,6 +33,13 @@ pub fn single_instance(wants_window: bool) -> Option<HANDLE> {
     }
 }
 
+fn update_text() -> String {
+    match crate::update::state() {
+        crate::update::State::Available(v) => format!("Installer la version {v}"),
+        _ => "Chercher une mise à jour".into(),
+    }
+}
+
 pub fn spawn(event: HANDLE, shared: Arc<Mutex<Shared>>, tx: Sender<Cmd>, ui: EventLoopProxy<Wake>, rgba: &'static [u8]) {
     let (second, raw) = (ui.clone(), event.0 as isize);
     // Une deuxième instance a été lancée : on montre la fenêtre
@@ -44,8 +51,11 @@ pub fn spawn(event: HANDLE, shared: Arc<Mutex<Shared>>, tx: Sender<Cmd>, ui: Eve
         let menu = Menu::new();
         let auto = CheckMenuItem::with_id("auto", "Démarrer avec Windows", true, autostart(), None);
         let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
+        let update = item("update", &update_text());
         let _ = menu.append_items(&[&item("open", "Ouvrir G3 Control"), &item("hide", "Masquer la fenêtre"), &auto,
-            &item("check", "Vérifier la connexion MAONO G3"), &item("restart", "Redémarrer la connexion à la G3"), &item("quit", "Quitter")]);
+            &item("check", "Vérifier la connexion MAONO G3"), &item("restart", "Redémarrer la connexion à la G3")]);
+        if crate::update::enabled() { let _ = menu.append(&update); }
+        let _ = menu.append(&item("quit", "Quitter"));
         let click = Mutex::new(ui.clone());
         TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
             if matches!(e, TrayIconEvent::DoubleClick { button: MouseButton::Left, .. }) { let _ = click.lock().unwrap().send_event(Wake::Show); }
@@ -64,6 +74,10 @@ pub fn spawn(event: HANDLE, shared: Arc<Mutex<Shared>>, tx: Sender<Cmd>, ui: Eve
                 });
             }
             "restart" => { let _ = t.send(Cmd::Reconnect); }
+            "update" => match crate::update::state() {
+                crate::update::State::Available(_) => crate::update::install(),
+                _ => { crate::update::look(); let _ = ui.lock().unwrap().send_event(Wake::Show); }
+            },
             "quit" => { let _ = t.send(Cmd::Quit); }
             _ => {}
         }));
@@ -80,6 +94,7 @@ pub fn spawn(event: HANDLE, shared: Arc<Mutex<Shared>>, tx: Sender<Cmd>, ui: Eve
             while GetMessageW(&mut m, HWND::default(), 0, 0).as_bool() {
                 // La coche du menu suit le réglage, même changé dans la fenêtre
                 auto.set_checked(crate::auto::autostart());
+                update.set_text(update_text());
                 let _ = TranslateMessage(&m);
                 DispatchMessageW(&m);
             }
