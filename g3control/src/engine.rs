@@ -1,5 +1,6 @@
 //! Un seul fil : table G3 (HID), volumes Windows (WASAPI) et soundboard.
 //! Il continue à tourner quand la fenêtre est réduite.
+use std::{collections::HashSet, sync::atomic::{AtomicBool, Ordering::Relaxed}};
 use crate::sound::{data_dir, is_virtual, pad_color_index, write_profile, Audio, Profile};
 use hidapi::{HidApi, HidDevice};
 use std::{collections::{BTreeMap, HashMap}, path::PathBuf, sync::{mpsc::Receiver, Arc, Mutex}, thread, time::{Duration, Instant}};
@@ -151,15 +152,26 @@ unsafe fn process_name(pid: u32) -> Option<(String, String)> {
     let path = String::from_utf16_lossy(&buf[..len as usize]);
     Some((path.rsplit('\\').next()?.trim_end_matches(".exe").to_string(), path.clone()))
 }
+/// Windows prévient quand une application ouvre un son : fenêtre cachée, on ne relit plus tout sans arrêt
+static NEW_SESSION: AtomicBool = AtomicBool::new(true);
+#[windows::core::implement(IAudioSessionNotification)]
+struct Watch;
+impl IAudioSessionNotification_Impl for Watch_Impl {
+    fn OnSessionCreated(&self, _: Option<&IAudioSessionControl>) -> windows::core::Result<()> { NEW_SESSION.store(true, Relaxed); Ok(()) }
+}
+struct Watched { m: IAudioSessionManager2, watch: Option<IAudioSessionNotification> }
+impl Drop for Watched {
+    fn drop(&mut self) { if let Some(w) = &self.watch { unsafe { let _ = self.m.UnregisterSessionNotification(w); } } }
+}
 /// Objets Windows gardés d'une recherche à l'autre. Les recréer toutes les 2 secondes
 /// faisait monter la mémoire du programme sans fin.
 #[derive(Default)]
-struct Cache { key: String, built: Option<Instant>, listed: Option<Instant>, ends: Vec<(String, Target)>, managers: Vec<IAudioSessionManager2>, mics: Vec<String> }
+struct Cache { key: String, built: Option<Instant>, listed: Option<Instant>, ends: Vec<(String, Target)>, managers: Vec<Watched>, apps: Vec<(String, Target)>, seen: HashSet<(String, u32)>, mics: Vec<String> }
 
 unsafe fn end_target(d: &IMMDevice) -> windows::core::Result<Target> { Ok(Target::End(d.Activate(CLSCTX_ALL, None)?, d.Activate(CLSCTX_ALL, None).ok())) }
 
 unsafe fn rebuild(c: &mut Cache, mic: &str, wanted: &[String]) -> windows::core::Result<()> {
-    (c.ends, c.managers, c.mics, c.listed) = Default::default();
+    (c.ends, c.managers, c.apps, c.mics, c.listed) = Default::default();
     let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
     for (name, flow) in [(MASTER, eRender), (MICRO, eCapture)] {
         let found = if flow == eCapture { crate::auto::real_mic(mic) } else { e.GetDefaultAudioEndpoint(flow, eConsole).ok() };
@@ -177,17 +189,21 @@ unsafe fn rebuild(c: &mut Cache, mic: &str, wanted: &[String]) -> windows::core:
     Ok(())
 }
 /// Les gestionnaires de sessions de chaque sortie : c'est par eux qu'on voit les applications
-unsafe fn managers() -> windows::core::Result<Vec<IAudioSessionManager2>> {
+unsafe fn managers() -> windows::core::Result<Vec<Watched>> {
     let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
     let all = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
     let mut out = Vec::new();
     for i in 0..all.GetCount()? {
-        if let Ok(m) = all.Item(i)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) { out.push(m); }
+        if let Ok(m) = all.Item(i)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+            let watch: IAudioSessionNotification = Watch.into();
+            let watch = m.RegisterSessionNotification(&watch).is_ok().then_some(watch);
+            out.push(Watched { m, watch });
+        }
     }
     Ok(out)
 }
 /// Cibles pilotables, et noms à proposer dans le choix d'une piste
-unsafe fn scan(cache: &mut Cache, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>) {
+unsafe fn scan(cache: &mut Cache, shown: bool, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>, Vec<String>) {
     // Un périphérique gardé qui ne répond plus (pilote relancé) est repris tout de suite
     if cache.ends.iter().any(|(_, t)| t.get().is_none()) { cache.key.clear(); }
     let key = format!("{}|{mic}|{wanted:?}", crate::auto::signature());
@@ -197,25 +213,41 @@ unsafe fn scan(cache: &mut Cache, mic: &str, wanted: &[String], pids: &mut HashM
         cache.key = if done { key } else { String::new() };
         cache.built = Some(Instant::now());
     }
-    // Renouvelés toutes les 10 secondes : une application ouverte entre-temps n'est jamais oubliée
-    if cache.listed.map_or(true, |t| t.elapsed() > Duration::from_secs(10)) {
+    // Sans avertissement de Windows, les sorties sont reprises toutes les 10 secondes pour ne rien oublier
+    let told = !cache.managers.is_empty() && cache.managers.iter().all(|w| w.watch.is_some());
+    let old = |secs| cache.listed.map_or(true, |t| t.elapsed() > Duration::from_secs(secs));
+    if !told && old(10) {
         cache.managers = managers().unwrap_or_default();
+        NEW_SESSION.store(true, Relaxed);
+    }
+    // La liste des applications n'est relue que si la fenêtre est visible, si Windows annonce
+    // une nouvelle, ou une fois par minute : la relire sans arrêt faisait monter la mémoire
+    let asked = NEW_SESSION.swap(false, Relaxed);
+    let mut fresh = Vec::new();
+    if shown || asked || !told || old(60) {
         cache.listed = Some(Instant::now());
+        let mut seen = HashSet::new();
+        cache.apps.clear();
+        for w in &cache.managers {
+            let Ok(list) = w.m.GetSessionEnumerator() else { continue };
+            for j in 0..list.GetCount().unwrap_or(0) {
+                let Ok(c) = list.GetSession(j) else { continue };
+                let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
+                let Ok(pid) = c2.GetProcessId() else { continue };
+                let Some((name, path)) = pids.get(&pid).cloned().or_else(|| { let n = process_name(pid)?; pids.insert(pid, n.clone()); Some(n) }) else { continue };
+                if !path.is_empty() { paths.insert(name.clone(), path); }
+                if !cache.seen.contains(&(name.clone(), pid)) { fresh.push(name.clone()); }
+                seen.insert((name.clone(), pid));
+                if let Ok(v) = c.cast() { cache.apps.push((name, Target::App(v, c.cast().ok()))); }
+            }
+        }
+        cache.seen = seen;
     }
     let mut out = cache.ends.clone();
-    for m in &cache.managers {
-        let Ok(list) = m.GetSessionEnumerator() else { continue };
-        for j in 0..list.GetCount().unwrap_or(0) {
-            let Ok(c) = list.GetSession(j) else { continue };
-            let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
-            let Some((name, path)) = c2.GetProcessId().ok().and_then(|p| pids.get(&p).cloned().or_else(|| { let n = process_name(p)?; pids.insert(p, n.clone()); Some(n) })) else { continue };
-            if !path.is_empty() { paths.insert(name.clone(), path); }
-            if let Ok(v) = c.cast() { out.push((name, Target::App(v, c.cast().ok()))); }
-        }
-    }
+    out.extend(cache.apps.iter().cloned());
     let mut names: Vec<String> = out.iter().map(|t| t.0.clone()).chain(cache.mics.iter().cloned()).collect();
     names.sort(); names.dedup();
-    (out, names)
+    (out, names, fresh)
 }
 
 /// Mémoire privée résidente en octets : la colonne « Mémoire » du Gestionnaire des tâches
@@ -376,7 +408,9 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 } else { s.msg = "MAONO G3 absente".into(); },
                 Cmd::DiagSeen(step, seen) => journal(format!("DIAG étape {} voyants rouges vus {seen:?}", step + 1)),
                 // Les anciennes sorties sont fermées avant d'en ouvrir d'autres
-                Cmd::Reopen => { drop(std::mem::take(&mut audio)); crate::auto::prepare(&mut s.p); let r = Audio::open(&s.p); audio = r.0; s.msg = r.1;
+                Cmd::Reopen => { drop(std::mem::take(&mut audio)); crate::auto::prepare(&mut s.p); let r = Audio::open(&s.p); audio = r.0;
+                    // La confirmation de l'import reste affichée si le son repart sans erreur
+                    if !r.1.is_empty() || s.msg != "Profil importé" { s.msg = r.1; }
                     crate::auto::sync(&mut s.p, audio.mic.is_some()); }
                 Cmd::Volumes => audio.volumes(&s.p),
                 Cmd::PadColors => if let Some(d) = &dev { pad_colors(d, &s.p); },
@@ -392,18 +426,18 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             let (mic, wanted) = { let s = shared.lock().unwrap();
                 let wanted: Vec<String> = s.p.assign.iter().flatten().filter(|a| a.starts_with(MIC_PREFIX)).cloned().collect();
                 (s.p.input.clone(), wanted) };
-            let (found, names) = unsafe { scan(&mut cache, &mic, &wanted, &mut pids, &mut paths) };
+            let (found, names, fresh) = unsafe { scan(&mut cache, shown, &mic, &wanted, &mut pids, &mut paths) };
             targets = found;
             last_scan = Some(Instant::now());
             let mut s = shared.lock().unwrap();
             // Une appli qui réapparaît reprend le niveau de sa piste
-            for i in 0..4 { if s.p.assign[i].iter().any(|a| names.contains(a) && !s.apps.contains(a)) && dev.is_some() { apply[i] = true; } }
+            for i in 0..4 { if s.p.assign[i].iter().any(|a| names.contains(a) && (!s.apps.contains(a) || fresh.contains(a))) && dev.is_some() { apply[i] = true; } }
             changed |= s.apps != names;
             s.apps = names;
             // On retient l'emplacement des applis choisies pour afficher leur icône même fermées
             let known: Vec<(String, String)> = s.p.assign.iter().flatten().filter_map(|a| Some((a.clone(), paths.get(a)?.clone()))).collect();
             for (a, path) in known { if s.p.paths.get(&a) != Some(&path) { s.p.paths.insert(a, path); changed = true; } }
-            s.paths = paths;
+            if !paths.is_empty() { s.paths = paths; }
         }
         for i in 0..4 {
             if !apply[i] { continue; }

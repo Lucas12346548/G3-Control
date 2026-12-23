@@ -121,10 +121,9 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
             if let Some(f) = picker().add_filter("Audio", &["wav", "mp3", "ogg", "flac"]).pick_file() { shared.lock().unwrap().p.pads[i].file = Some(f); }
         }
         ui::Dialog::Export => {
-            if let Some(d) = picker().pick_folder() {
+            if let Some(f) = picker().add_filter("Profil G3", &["g3profil"]).set_file_name("MonG3.g3profil").save_file() {
                 let p = shared.lock().unwrap().p.clone();
-                let d = d.join("g3-profil");
-                let msg = bundle(&p, &d, true).and_then(|p| write_profile(&d.join("profile.json"), &p)).err().unwrap_or("Profil exporté".into());
+                let msg = export_file(&p, &f).unwrap_or_else(|e| e);
                 shared.lock().unwrap().msg = msg;
             }
         }
@@ -142,13 +141,32 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
             });
         }
         ui::Dialog::Import => {
-            if let Some(d) = picker().pick_folder() {
-                let r = read_profile(&d.join("profile.json")).and_then(|mut p| {
-                    for pad in &mut p.pads { if let Some(f) = &pad.file { pad.file = Some(d.join(f)); } }
-                    bundle(&p, &data_dir().join("sons"), false)
-                });
-                let mut s = shared.lock().unwrap();
-                match r { Ok(mut p) => { (p.wired, p.auto_done) = (s.p.wired, s.p.auto_done); s.p = p; let _ = tx.send(Cmd::Reopen); let _ = tx.send(Cmd::Device); } Err(e) => s.msg = e }
+            // profile.json : un ancien dossier g3-profil
+            let Some(f) = picker().add_filter("Profil G3", &["g3profil", "json"]).pick_file() else { return };
+            let sounds = data_dir().join("sons");
+            let r = if f.extension().map_or(false, |e| e.eq_ignore_ascii_case("json")) {
+                let d = f.parent().unwrap_or(std::path::Path::new("."));
+                read_profile(&f).and_then(|mut p| {
+                    for pad in &mut p.pads { if let Some(s) = &pad.file { pad.file = Some(d.join(s)); } }
+                    bundle(&p, &sounds, false)
+                })
+            } else { import_file(&f, &sounds) };
+            let (outputs, inputs) = (names(false), names(true));
+            let mut s = shared.lock().unwrap();
+            match r {
+                Ok(mut p) => {
+                    adapt_devices(&mut p, &outputs, &inputs);
+                    // L'état de ce PC reste : câble en place et pistes coupées en ce moment
+                    (p.wired, p.auto_done, p.mutes) = (s.p.wired, s.p.auto_done, s.p.mutes);
+                    let old = std::mem::replace(&mut s.p, p);
+                    for i in 0..4 {
+                        for name in old.assign[i].iter().filter(|n| !s.p.assign[i].contains(n)) { let _ = tx.send(Cmd::Release(i, name.clone())); }
+                        let _ = tx.send(Cmd::Assigned(i));
+                    }
+                    let _ = tx.send(Cmd::Reopen); let _ = tx.send(Cmd::Device);
+                    s.msg = "Profil importé".into();
+                }
+                Err(e) => s.msg = e,
             }
         }
     }

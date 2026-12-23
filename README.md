@@ -20,7 +20,7 @@ Windows 10 ou 11, 64 bits.
 
 1. Un volume par fader pour les applications ou le micro de ton choix.
 2. Boutons Mute (applications et micros), voyants, réduction du bruit et retour casque.
-3. Couleurs de la table et profils.
+3. Couleurs de la table et profils : un seul fichier à emporter sur une clé USB.
 4. Soundboard à 4 pads : sons WAV, MP3, OGG ou FLAC, 8 couleurs, touche au choix ou aucune. Un deuxième appui arrête le son.
 5. Envoi de la voix et des sons vers Discord par le câble virtuel VB-CABLE.
 6. Démarrage avec Windows et icône près de l'horloge.

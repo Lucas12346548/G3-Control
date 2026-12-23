@@ -679,11 +679,11 @@ fn profiles(ui: &mut Ui, view: &mut View) {
     let width = ui.available_width();
     card().show(ui, |ui| {
         ui.set_width(width - 30.0);
-        ui.label("Sauvegarder tes réglages et tes sons dans un dossier.");
-        if flow_button(ui, "Exporter", "Choisir le dossier où créer g3-profil") { view.dialog = Some(Dialog::Export); }
+        ui.label("Sauvegarder tous tes réglages et tes sons dans un fichier, pour une clé USB.");
+        if flow_button(ui, "Exporter", "Choisir où créer le fichier MonG3.g3profil") { view.dialog = Some(Dialog::Export); }
         ui.add_space(12.0);
-        ui.label("Reprendre un dossier g3-profil déjà exporté.");
-        if flow_button(ui, "Importer", "Choisir un dossier g3-profil") { view.dialog = Some(Dialog::Import); }
+        ui.label("Reprendre un fichier MonG3.g3profil sur ce PC.");
+        if flow_button(ui, "Importer", "Choisir le fichier .g3profil") { view.dialog = Some(Dialog::Import); }
     });
 }
 

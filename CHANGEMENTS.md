@@ -1,5 +1,11 @@
 # Changements
 
+## Version 2.1
+1. Mémoire : fenêtre fermée, la liste des applications n'est relue que quand Windows signale un nouveau son, ou une fois par minute.
+2. Profils : "Exporter" crée un seul fichier MonG3.g3profil (réglages, lumières, volume du micro, sons), à copier sur une clé USB. "Importer" le reprend sur un autre PC et rechoisit un micro ou un casque qui porte un autre nom. Les anciens dossiers g3-profil s'importent encore en choisissant leur fichier profile.json.
+3. Un son effacé du PC n'empêche plus d'exporter le reste.
+4. Les commandes USB ne changent pas.
+
 ## Version 2.0
 1. Le réglage "Volume micro" de la page Soundboard monte jusqu'à 1000 % (150 % avant). Il agit sur la voix envoyée à Discord par le câble virtuel. Une voix poussée fort peut saturer.
 2. Les commandes USB ne changent pas.

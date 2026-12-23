@@ -75,6 +75,66 @@ pub fn bundle(pr: &Profile, dir: &Path, relative: bool) -> Result<Profile, Strin
     Ok(out)
 }
 
+const MAGIC: &[u8] = b"G3PROFIL1";
+/// Un seul fichier à copier sur une clé USB : les réglages puis les sons, chacun précédé de sa taille
+/// Rend le message à afficher : un son effacé du PC n'empêche pas de sauvegarder le reste
+pub fn export_file(pr: &Profile, file: &Path) -> Result<String, String> {
+    let mut out = pr.clone();
+    let mut sounds = Vec::new();
+    let mut missing = Vec::new();
+    for (i, pad) in out.pads.iter_mut().enumerate() {
+        let Some(src) = pad.file.clone() else { continue };
+        let mut name = src.file_name().ok_or("nom de fichier invalide")?.to_string_lossy().into_owned();
+        let prefix = format!("pad{}_", i + 1);
+        if !name.starts_with(&prefix) { name = prefix + &name; }
+        match fs::read(&src) {
+            Ok(sound) => sounds.push(sound),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => { missing.push((i + 1).to_string()); pad.file = None; continue }
+            Err(e) => return Err(format!("{}: {e}", src.display())),
+        }
+        pad.file = Some(name.into());
+    }
+    let json = serde_json::to_vec(&out).map_err(|e| e.to_string())?;
+    let mut data = MAGIC.to_vec();
+    for block in std::iter::once(&json).chain(&sounds) {
+        data.extend((block.len() as u64).to_le_bytes());
+        data.extend(block);
+    }
+    let tmp = file.with_extension("tmp");
+    fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, file)).map_err(|e| e.to_string())?;
+    Ok(if missing.is_empty() { "Profil exporté".into() } else { format!("Profil exporté sans le son du pad {} : fichier introuvable", missing.join(", ")) })
+}
+/// Lit un fichier exporté et range ses sons dans `dir`
+pub fn import_file(file: &Path, dir: &Path) -> Result<Profile, String> {
+    let data = fs::read(file).map_err(|e| e.to_string())?;
+    let mut rest = data.strip_prefix(MAGIC).ok_or("Ce fichier n'est pas un profil G3")?;
+    let mut block = || -> Result<&[u8], String> {
+        let cut = "Fichier de profil incomplet";
+        let size = u64::from_le_bytes(rest.get(..8).ok_or(cut)?.try_into().map_err(|_| cut)?);
+        let size = usize::try_from(size).map_err(|_| cut)?;
+        let content = rest.get(8..).and_then(|r| r.get(..size)).ok_or(cut)?;
+        rest = &rest[8 + size..];
+        Ok(content)
+    };
+    let mut pr: Profile = serde_json::from_slice(block()?).map_err(|e| e.to_string())?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    for pad in &mut pr.pads {
+        if let Some(i) = pad_color_index(pad.color) { pad.color = PAD_COLORS[i].1; }
+        // Seul le nom du fichier est gardé : rien n'est écrit ailleurs que dans le dossier des sons
+        let Some(name) = pad.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_owned()) else { pad.file = None; continue };
+        let dst = dir.join(name);
+        fs::write(&dst, block()?).map_err(|e| e.to_string())?;
+        pad.file = Some(dst);
+    }
+    Ok(pr)
+}
+/// Sur un autre PC les noms de périphériques peuvent changer : un nom absent est rechoisi tout seul
+pub fn adapt_devices(p: &mut Profile, outputs: &[String], inputs: &[String]) {
+    if !inputs.contains(&p.input) { p.input.clear(); }
+    if !outputs.contains(&p.output) { p.output.clear(); }
+    if !outputs.contains(&p.monitor_dev) { p.monitor_dev.clear(); }
+}
+
 /// Durée d'un son en secondes, sans le charger en mémoire
 pub fn duration(path: &Path) -> Option<f32> {
     let source = Decoder::new(std::io::BufReader::new(fs::File::open(path).ok()?)).ok()?;
@@ -235,6 +295,39 @@ impl Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn profil_dans_un_seul_fichier() {
+        let dir = std::env::temp_dir().join("g3-essai-profil");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.mp3"), [1u8, 2, 3]).unwrap();
+        fs::write(dir.join("b.wav"), vec![7u8; 100_000]).unwrap();
+        let mut p = Profile { mic_volume: 6.5, brightness: 83, input: "Micro absent".into(), output: "Sortie".into(), ..Default::default() };
+        p.pads[0].file = Some(dir.join("a.mp3"));
+        p.pads[2].file = Some(dir.join("b.wav"));
+        p.pads[2].color = PAD_COLORS[3].1;
+        p.assign[0] = vec!["Discord".into()];
+        let file = dir.join("MonG3.g3profil");
+        p.pads[3].file = Some(dir.join("efface.mp3"));
+        assert!(export_file(&p, &file).unwrap().contains("pad 4"));
+        // Les sons d'origine disparaissent, comme sur un autre PC
+        fs::remove_file(dir.join("a.mp3")).unwrap();
+        fs::remove_file(dir.join("b.wav")).unwrap();
+        let mut q = import_file(&file, &dir.join("sons")).unwrap();
+        assert_eq!(fs::read(q.pads[0].file.as_ref().unwrap()).unwrap(), [1u8, 2, 3]);
+        assert_eq!(fs::read(q.pads[2].file.as_ref().unwrap()).unwrap().len(), 100_000);
+        assert!(q.pads[1].file.is_none() && q.pads[3].file.is_none());
+        assert_eq!((q.mic_volume, q.brightness, q.pads[2].color, q.assign[0].len()), (6.5, 83, PAD_COLORS[3].1, 1));
+        adapt_devices(&mut q, &["Sortie".into()], &["Micro (G3)".into()]);
+        assert_eq!((q.input.as_str(), q.output.as_str()), ("", "Sortie"));
+        // Un fichier abîmé ou étranger est refusé
+        let data = fs::read(&file).unwrap();
+        fs::write(dir.join("coupe"), &data[..data.len() - 10]).unwrap();
+        assert!(import_file(&dir.join("coupe"), &dir.join("sons")).is_err());
+        fs::write(dir.join("autre"), b"bonjour").unwrap();
+        assert!(import_file(&dir.join("autre"), &dir.join("sons")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
     #[test]
     fn couleurs_des_pads() {
         for (i, (_, rgb)) in PAD_COLORS.iter().enumerate() { assert_eq!(pad_color_index(*rgb), Some(i)); }
