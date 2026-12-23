@@ -1,0 +1,5 @@
+target/
+sortie/
+sortie-test/
+*.o
+*.exe

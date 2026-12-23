@@ -1,0 +1,423 @@
+//! Un seul fil : table G3 (HID), volumes Windows (WASAPI) et soundboard.
+//! Il continue à tourner quand la fenêtre est réduite.
+use crate::sound::{data_dir, pad_color_index, write_profile, Audio, Profile};
+use hidapi::{HidApi, HidDevice};
+use std::{collections::{BTreeMap, HashMap}, path::PathBuf, sync::{mpsc::Receiver, Arc, Mutex}, thread, time::{Duration, Instant}};
+use windows::core::{Interface, PWSTR};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Media::Audio::{*, Endpoints::*};
+use windows::Win32::System::{Com::*, Threading::*, ProcessStatus::*};
+
+pub const MASTER: &str = "Volume principal";
+pub const MICRO: &str = "Micro Windows";
+
+#[derive(Default)]
+pub struct Shared {
+    pub p: Profile,
+    pub connected: bool,
+    pub level: [u8; 4],
+        pub peak: [f32; 4],
+    pub apps: Vec<String>,
+    pub playing: [bool; 4],
+    /// Début de lecture et durée de chaque son, pour la bordure des pads
+    pub started: [Option<Instant>; 4],
+    pub durations: HashMap<PathBuf, f32>,
+    /// Chemin du .exe de chaque application ouverte, pour son icône
+    pub paths: BTreeMap<String, String>,
+    pub msg: String,
+    pub cpu: f32,
+    pub ram: f32,
+}
+pub enum Cmd { Level(usize, u8), Mute(usize), Assigned(usize), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
+
+// Protocole HID de la G3, tel que documenté par le projet KallePears/G3Mixer
+fn frame(cmd: u8, addr: u16, value: Option<u16>) -> [u8; 65] {
+    let mut v = vec![0xc4, 0, 0, 0, cmd];
+    v.extend(addr.to_le_bytes());
+    if let Some(x) = value { v.extend(x.to_le_bytes()); }
+    let len = (v.len() + 2) as u16;
+    v[1..3].copy_from_slice(&len.to_le_bytes());
+    let sum = v.iter().fold(0u16, |a, b| a.wrapping_add(*b as u16));
+    v.extend(0u16.wrapping_sub(sum).to_le_bytes());
+    let mut out = [0; 65];
+    out[1..=v.len()].copy_from_slice(&v);
+    out
+}
+/// Journal des échanges utiles au diagnostic du Mute (effacé à chaque lancement)
+fn journal(line: String) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("journal_hid.txt")) {
+        if f.metadata().map_or(0, |m| m.len()) < 200_000 { let _ = writeln!(f, "{line}"); }
+    }
+}
+/// Même commande que MAONO Arena 3.3.2 : 0x203e + 3 × piste, 1 = coupé, 2 = actif.
+/// Sur la table testée, écrire une piste peut agir aussi sur les voyants suivants :
+/// on envoie donc toujours les 4 états, de la piste 1 à la piste 4.
+fn light(d: &HidDevice, states: [bool; 4]) -> bool {
+    let mut ok = true;
+    for i in 0..4 {
+        ok &= write(d, 0x203e + 3 * i as u16, if states[i] { 1 } else { 2 });
+        thread::sleep(Duration::from_millis(7));
+    }
+    journal(format!("envoi voyants {states:?}"));
+    ok
+}
+fn mute_leds(d: &HidDevice, p: &Profile, sent: &mut Option<[bool; 4]>) {
+    if p.mute_light && *sent != Some(p.mutes) && light(d, p.mutes) { *sent = Some(p.mutes); }
+}
+/// Étapes du diagnostic : (piste, valeur) écrites dans l'ordre. 1 = coupé, 2 = actif.
+pub const DIAG: [&[(u16, u16)]; 6] = [
+    &[(0, 2), (1, 2), (2, 2), (3, 2)],
+    &[(0, 1)],
+    &[(1, 2), (2, 2), (3, 2)],
+    &[(0, 2), (1, 2), (2, 2), (3, 2), (1, 1)],
+    &[(0, 2)],
+    &[(0, 2), (1, 2), (2, 2), (3, 2), (0, 1), (1, 0), (2, 0), (3, 0)],
+];
+fn write(d: &HidDevice, addr: u16, value: u16) -> bool {
+    let ok = d.write(&frame(3, addr, Some(value))).is_ok();
+    thread::sleep(Duration::from_millis(3));
+    ok
+}
+/// La table n'utilise pas l'ordre des couleurs de l'écran. Correspondance relevée dans MAONO Arena :
+/// orange, jaune, vert, bleu, violet, rose, rouge, blanc.
+fn led_color(color: u8) -> u16 { [0, 1, 4, 6, 5, 2, 3, 7][color.min(7) as usize] }
+/// Couleur des 4 pads, comme MAONO Arena 3.3.2 : 0x2049 + 3 × pad, valeur 0 à 7.
+/// L'appui sur le même pad arrive deux adresses plus loin (0x204b + 3 × pad).
+fn pad_colors(d: &HidDevice, p: &Profile) {
+    let colors = std::array::from_fn::<_, 4, _>(|i| pad_color_index(p.pads[i].color));
+    for (i, c) in colors.iter().enumerate() {
+        if let Some(c) = c { write(d, 0x2049 + 3 * i as u16, *c as u16); }
+    }
+    journal(format!("envoi couleurs pads {colors:?}"));
+}
+fn settings(d: &HidDevice, p: &Profile) {
+    pad_colors(d, p);
+    // ring : 0 éteint, 1 réactif au son, 2 fixe, 3 respiration
+    let effect = match p.ring { 2 => 3 + p.color, 3 => 7 + p.color, _ => 0 };
+    for (a, v) in [(0x2023, p.brightness as u16), (0x2022, (p.ring > 0) as u16), (0x2024, effect as u16),
+                   (0x2027, p.live as u16), (0x2029, p.personal as u16), (0x2028, p.chat as u16),
+                   (0x203b, led_color(p.muted)), (0x203c, led_color(p.unmuted)),
+                   (0x2056, p.keys_white as u16), (0x205b, p.keys_white as u16), (0x2058, p.monitor as u16), (0x205e, p.noise as u16)] { write(d, a, v); }
+}
+fn open() -> Option<HidDevice> {
+    let api = HidApi::new().ok()?;
+    let found = api.device_list().find(|d| d.vendor_id() == 0x352f && d.product_id() == 0x0010 && d.interface_number() == 6)?;
+    let d = found.open_device(&api).ok()?;
+    for (a, v) in [(0x100b, 1), (0x2102, 0), (0x2103, 0)] { write(&d, a, v); }
+    for i in 0..4 { let _ = d.write(&frame(4, 0x202e + 3 * i, None)); thread::sleep(Duration::from_millis(3)); }
+    Some(d)
+}
+fn release(d: &HidDevice) { for (a, v) in [(0x100b, 0), (0x2102, 100), (0x2103, 100)] { write(d, a, v); } }
+
+enum Target { App(ISimpleAudioVolume, Option<IAudioMeterInformation>), End(IAudioEndpointVolume, Option<IAudioMeterInformation>) }
+impl Target {
+    unsafe fn get(&self) -> Option<u8> {
+        let v = match self { Target::App(v, _) => v.GetMasterVolume(), Target::End(v, _) => v.GetMasterVolumeLevelScalar() };
+        v.ok().map(|x| (x * 100.0).round() as u8)
+    }
+    unsafe fn set(&self, level: u8, mute: bool) {
+        let x = level.min(100) as f32 / 100.0;
+        let n = std::ptr::null();
+        match self {
+            Target::App(v, _) => { let _ = v.SetMasterVolume(x, n); let _ = v.SetMute(mute, n); }
+            Target::End(v, _) => { let _ = v.SetMasterVolumeLevelScalar(x, n); let _ = v.SetMute(mute, n); }
+        }
+    }
+    unsafe fn muted(&self) -> Option<bool> {
+        let v = match self { Target::App(v, _) => v.GetMute(), Target::End(v, _) => v.GetMute() };
+        v.ok().map(|b| b.as_bool())
+    }
+    unsafe fn peak(&self) -> f32 {
+        let (Target::App(_, m) | Target::End(_, m)) = self;
+        m.as_ref().and_then(|m| m.GetPeakValue().ok()).unwrap_or(0.0)
+    }
+}
+unsafe fn process_name(pid: u32) -> Option<(String, String)> {
+    if pid == 0 { return Some(("Sons système".into(), String::new())); }
+    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buf = [0u16; 520];
+    let mut len = buf.len() as u32;
+    let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+    let _ = CloseHandle(h);
+    r.ok()?;
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    Some((path.rsplit('\\').next()?.trim_end_matches(".exe").to_string(), path.clone()))
+}
+unsafe fn scan(mic: &str, pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> windows::core::Result<Vec<(String, Target)>> {
+    let mut out = Vec::new();
+    let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+    for (name, flow) in [(MASTER, eRender), (MICRO, eCapture)] {
+        let found = if flow == eCapture { crate::auto::real_mic(mic) } else { e.GetDefaultAudioEndpoint(flow, eConsole).ok() };
+        if let Some(d) = found {
+            out.push((name.to_string(), Target::End(d.Activate(CLSCTX_ALL, None)?, d.Activate(CLSCTX_ALL, None).ok())));
+        }
+    }
+    let all = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+    for i in 0..all.GetCount()? {
+        let Ok(m) = all.Item(i)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+        let list = m.GetSessionEnumerator()?;
+        for j in 0..list.GetCount()? {
+            let Ok(c) = list.GetSession(j) else { continue };
+            let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
+            let Some((name, path)) = c2.GetProcessId().ok().and_then(|p| pids.get(&p).cloned().or_else(|| { let n = process_name(p)?; pids.insert(p, n.clone()); Some(n) })) else { continue };
+            if !path.is_empty() { paths.insert(name.clone(), path); }
+            if let Ok(v) = c.cast() { out.push((name, Target::App(v, c.cast().ok()))); }
+        }
+    }
+    Ok(out)
+}
+
+/// Mémoire privée résidente en octets : la colonne « Mémoire » du Gestionnaire des tâches
+unsafe fn private_bytes() -> Option<usize> {
+    let mut pages = vec![0usize; 1 << 15];
+    QueryWorkingSet(GetCurrentProcess(), pages.as_mut_ptr() as *mut _, (pages.len() * std::mem::size_of::<usize>()) as u32).ok()?;
+    let count = pages[0].min(pages.len() - 1);
+    // bit 8 : page partagée avec d'autres programmes
+    Some(pages[1..=count].iter().filter(|p| **p & 0x100 == 0).count() * 4096)
+}
+/// Temps CPU consommé (secondes) et mémoire du programme (Mo)
+fn usage() -> (f32, f32) {
+    unsafe {
+        let p = GetCurrentProcess();
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
+        let secs = |t: windows::Win32::Foundation::FILETIME| (((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64) as f64 / 1e7;
+        let mut m = PROCESS_MEMORY_COUNTERS::default();
+        let _ = GetProcessMemoryInfo(p, &mut m, std::mem::size_of_val(&m) as u32);
+        ((secs(k) + secs(u)) as f32, private_bytes().unwrap_or(m.WorkingSetSize) as f32 / 1_048_576.0)
+    }
+}
+pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
+    // Le journal survit aux relances ; il ne tourne que lorsqu'il est plein
+    if std::fs::metadata(data_dir().join("journal_hid.txt")).map_or(false, |m| m.len() > 150_000) {
+        let _ = std::fs::rename(data_dir().join("journal_hid.txt"), data_dir().join("journal_precedent.txt"));
+    }
+    let started = Instant::now();
+    let mut reports: Vec<([u8; 65], usize)> = Vec::with_capacity(32);
+    let mut cmds: Vec<Cmd> = Vec::with_capacity(32);
+    let mut sent_level: [Option<u8>; 4] = [None; 4];
+    let mut sent_led: Option<[bool; 4]> = None;
+    let mut pids = HashMap::new();
+    let mut last_purge = Instant::now();
+    let _ = std::fs::create_dir_all(data_dir());
+    let mut seen_mute: [Option<bool>; 4] = [None; 4];
+    let (mut last_cpu, mut last_measure) = (usage().0, Instant::now());
+    let (mut saved, mut last_save, mut last_audio) = (None::<Profile>, Instant::now(), Instant::now());
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    let (mut audio, msg) = {
+        let mut s = shared.lock().unwrap();
+        crate::auto::prepare(&mut s.p);
+        let (audio, msg) = Audio::open(&s.p);
+        crate::auto::sync(&mut s.p, audio.mic.is_some());
+        (audio, msg)
+    };
+    shared.lock().unwrap().msg = msg;
+    let mut dev: Option<HidDevice> = None;
+    let mut targets = Vec::new();
+    let (mut last_scan, mut last_sync, mut last_open) = (None::<Instant>, Instant::now(), None::<Instant>);
+    let mut seen: [Option<u8>; 4] = [None; 4];
+    let mut pressed: [Option<Instant>; 4] = [None; 4];
+    let due = |t: Option<Instant>, ms| t.map_or(true, |t| t.elapsed() > Duration::from_millis(ms));
+    loop {
+        let mut apply = [false; 4];
+        let mut changed = false;
+        let mut meters = false;
+        let shown = crate::tray::visible();
+        if dev.is_none() && due(last_open, 1500) { dev = open(); last_open = Some(Instant::now());
+            if let Some(d) = &dev { let s = shared.lock().unwrap(); settings(d, &s.p);
+                sent_led = None; sent_level = [None; 4]; mute_leds(d, &s.p, &mut sent_led); } }
+        let mut lost = false;
+        reports.clear();
+        match &dev {
+            Some(d) => {
+                let mut wait = if shown { 20 } else { 50 };
+                while reports.len() < 32 {
+                    let mut buf = [0u8; 65];
+                    match d.read_timeout(&mut buf, wait) {
+                        Ok(0) => break,
+                        Ok(n) => { reports.push((buf, n)); wait = 0; }
+                        Err(_) => { lost = true; break; }
+                    }
+                }
+            }
+            None => thread::sleep(Duration::from_millis(100)),
+        }
+        cmds.extend(rx.try_iter());
+        for &(buf, n) in &reports {
+        // Réponses et évènements : C4, longueur, commande, puis paires adresse/valeur
+        let b = if buf[0] != 0xc4 && buf[1] == 0xc4 { &buf[1..] } else { &buf[..] };
+        if n >= 9 && b[0] == 0xc4 && (b[4] == 3 || b[4] == 4) {
+            let end = (u16::from_le_bytes([b[1], b[2]]) as usize).max(11).min(b.len()) - 2;
+            let mut o = 5;
+            let mut presses = Vec::new();
+            while o + 4 <= end {
+                let (a, v) = (u16::from_le_bytes([b[o], b[o + 1]]), u16::from_le_bytes([b[o + 2], b[o + 3]]));
+                o += 4;
+                for i in 0..4u16 {
+                    if a == 0x202e + 3 * i { cmds.push(Cmd::Level(i as usize, v.min(100) as u8)); }
+                    if a == 0x203f + 3 * i && v == 1 { presses.push(i as usize); }
+                    if a == 0x204b + 3 * i && v == 1 { cmds.push(Cmd::Play(i as usize)); }
+                }
+                let mut s = shared.lock().unwrap();
+                match (a, v) {
+                    (0x2059, 2) => { s.p.monitor = !s.p.monitor; cmds.push(Cmd::Device); }
+                    (0x205f, 2) => { s.p.noise = (s.p.noise + 1) % 3; cmds.push(Cmd::Device); }
+                    (0x202b, 1) => cmds.push(Cmd::Device),
+                    _ => {}
+                }
+            }
+            if presses.len() == 1 { cmds.push(Cmd::Mute(presses[0])); }
+        }
+        if n >= 9 && b[0] == 0xc4 && (0x203e..=0x204a).any(|a: u16| b[..n.min(b.len())].windows(2).any(|w| w == a.to_le_bytes())) {
+            journal(format!("reçu {:02x?}", &b[..24.min(b.len())]));
+        }
+        }
+        for cmd in cmds.drain(..) {
+            changed = true;
+            let mut s = shared.lock().unwrap();
+            match cmd {
+                Cmd::Level(i, v) => { s.level[i] = v; apply[i] = true; }
+                Cmd::Mute(i) => { s.p.mutes[i] = !s.p.mutes[i]; apply[i] = true;
+                    if let Some(d) = &dev { mute_leds(d, &s.p, &mut sent_led); } }
+                Cmd::Assigned(i) => { apply[i] = true; seen[i] = None; seen_mute[i] = None; }
+                // Un appui lance le son, un deuxième appui pendant la lecture l'arrête.
+                // Un même appui reçu deux fois de suite ne compte qu'une fois.
+                Cmd::Play(i) if pressed[i].map_or(false, |t| t.elapsed() < Duration::from_millis(250)) => {}
+                Cmd::Play(i) if audio.playing(i) => { pressed[i] = Some(Instant::now()); audio.stop_one(i); s.started[i] = None; }
+                Cmd::Play(i) => match { pressed[i] = Some(Instant::now()); audio.play(i, &s.p) } {
+                    Err(e) => s.msg = e,
+                    Ok(()) => {
+                        s.started[i] = Some(Instant::now());
+                        // Durée calculée une seule fois, en lisant le fichier par petits morceaux
+                        if let Some(file) = s.p.pads[i].file.clone().filter(|f| !s.durations.contains_key(f)) {
+                            s.durations.insert(file.clone(), 0.0);
+                            let shared = shared.clone();
+                            thread::spawn(move || if let Some(d) = crate::sound::duration(&file) { shared.lock().unwrap().durations.insert(file, d); });
+                        }
+                    }
+                },
+                Cmd::Stop => audio.stop(),
+                Cmd::LedTest(only) => if let Some(d) = &dev {
+                    // None : retour à l'état réel des pistes
+                    match only {
+                        Some(i) => { light(d, std::array::from_fn(|k| k == i)); }
+                        None => { light(d, if s.p.mute_light { s.p.mutes } else { [false; 4] }); }
+                    }
+                    sent_led = None;
+                },
+                Cmd::Diag(step) => if let Some(d) = &dev {
+                    // Couleurs forcées (rouge = coupé, blanc = actif) pour lever toute ambiguïté
+                    write(d, 0x203b, 3); write(d, 0x203c, 7);
+                    for &(t, v) in DIAG[step] { write(d, 0x203e + 3 * t, v); thread::sleep(Duration::from_millis(40)); }
+                    journal(format!("DIAG étape {} envoi (piste, valeur) {:?}", step + 1, DIAG[step]));
+                    // Relecture des 4 registres : les réponses arrivent dans les lignes "reçu"
+                    for t in 0..4 { let _ = d.write(&frame(4, 0x203e + 3 * t, None)); thread::sleep(Duration::from_millis(15)); }
+                    sent_led = None;
+                } else { s.msg = "MAONO G3 absente".into(); },
+                Cmd::DiagSeen(step, seen) => journal(format!("DIAG étape {} voyants rouges vus {seen:?}", step + 1)),
+                // Les anciennes sorties sont fermées avant d'en ouvrir d'autres
+                Cmd::Reopen => { drop(std::mem::take(&mut audio)); crate::auto::prepare(&mut s.p); let r = Audio::open(&s.p); audio = r.0; s.msg = r.1;
+                    crate::auto::sync(&mut s.p, audio.mic.is_some()); }
+                Cmd::Volumes => audio.volumes(&s.p),
+                Cmd::PadColors => if let Some(d) = &dev { pad_colors(d, &s.p); },
+                Cmd::Device => { if let Some(d) = &dev { settings(d, &s.p); sent_level = [None; 4]; sent_led = None; mute_leds(d, &s.p, &mut sent_led); } }
+                Cmd::Reconnect => { if let Some(d) = dev.take() { release(&d); } last_open = None; }
+                Cmd::Quit => { crate::auto::restore(&mut s.p); let _ = write_profile(&data_dir().join("profile.json"), &s.p);
+                    if let Some(d) = &dev { release(d); } std::process::exit(0); }
+            }
+        }
+        if due(last_scan, if shown { 2000 } else { 3000 }) {
+            if last_purge.elapsed() > Duration::from_secs(60) { pids.clear(); last_purge = Instant::now(); }
+            let mut paths = BTreeMap::new();
+            let mic = shared.lock().unwrap().p.input.clone();
+            targets = unsafe { scan(&mic, &mut pids, &mut paths) }.unwrap_or_default();
+            last_scan = Some(Instant::now());
+            let mut names: Vec<String> = targets.iter().map(|t| t.0.clone()).collect();
+            names.sort(); names.dedup();
+            let mut s = shared.lock().unwrap();
+            // Une appli qui réapparaît reprend le niveau de sa piste
+            for i in 0..4 { if s.p.assign[i].iter().any(|a| names.contains(a) && !s.apps.contains(a)) && dev.is_some() { apply[i] = true; } }
+            changed |= s.apps != names;
+            s.apps = names;
+            // On retient l'emplacement des applis choisies pour afficher leur icône même fermées
+            let known: Vec<(String, String)> = s.p.assign.iter().flatten().filter_map(|a| Some((a.clone(), paths.get(a)?.clone()))).collect();
+            for (a, path) in known { if s.p.paths.get(&a) != Some(&path) { s.p.paths.insert(a, path); changed = true; } }
+            s.paths = paths;
+        }
+        for i in 0..4 {
+            if !apply[i] { continue; }
+            let (level, mute) = { let s = shared.lock().unwrap();
+                for (name, t) in &targets { if s.p.assign[i].contains(name) { unsafe { t.set(s.level[i], s.p.mutes[i]) } } }
+                (s.level[i], s.p.mutes[i]) };
+            seen[i] = Some(level);
+            seen_mute[i] = Some(mute);
+            if let Some(d) = &dev { if sent_level[i] != Some(level) && write(d, 0x202d + 3 * i as u16, level as u16) { sent_level[i] = Some(level); } }
+        }
+        if last_sync.elapsed() > Duration::from_millis(if shown { 100 } else { 300 }) {
+            last_sync = Instant::now();
+            let mut s = shared.lock().unwrap();
+            for i in 0..4 {
+                let first = targets.iter().find(|t| s.p.assign[i].contains(&t.0)).map(|t| &t.1);
+                // Volume changé dans Windows : l'écran et les LED suivent
+                if let Some(now) = first.and_then(|t| unsafe { t.get() }) {
+                    if seen[i].map_or(true, |old| old.abs_diff(now) > 1) {
+                        seen[i] = Some(now); s.level[i] = now; changed = true;
+                        if let Some(d) = &dev { if write(d, 0x202d + 3 * i as u16, now as u16) { sent_level[i] = Some(now); } }
+                    }
+                }
+                // Mute changé depuis le mélangeur Windows : seule cette piste suit
+                if let Some(m) = first.and_then(|t| unsafe { t.muted() }) {
+                    if seen_mute[i] != Some(m) {
+                        seen_mute[i] = Some(m);
+                        if s.p.mutes[i] != m { s.p.mutes[i] = m; changed = true; if let Some(d) = &dev { mute_leds(d, &s.p, &mut sent_led); } }
+                    }
+                }
+                let peak = if shown { targets.iter().filter(|t| s.p.assign[i].contains(&t.0)).map(|t| unsafe { t.1.peak() }).fold(0.0, f32::max) } else { 0.0 };
+                if (peak - s.peak[i]).abs() > 0.04 || (peak == 0.0 && s.peak[i] != 0.0) { meters = true; s.peak[i] = peak; }
+            }
+        }
+        if lost { dev = None; }
+        if last_save.elapsed() > Duration::from_secs(1) {
+            last_save = Instant::now();
+            let s = shared.lock().unwrap();
+            if saved.as_ref() != Some(&s.p) && write_profile(&data_dir().join("profile.json"), &s.p).is_ok() { saved = Some(s.p.clone()); }
+        }
+        // Au démarrage de Windows, la sortie audio peut arriver en retard
+        if last_audio.elapsed() > Duration::from_secs(if audio.out.is_some() { 15 } else { 5 }) {
+            last_audio = Instant::now();
+            // Câble apparu après le redémarrage, micro branché en retard : tout se règle ici
+            let p = { let mut s = shared.lock().unwrap(); crate::auto::prepare(&mut s.p); s.p.clone() };
+            let present = !p.output.is_empty() && crate::sound::names(false).contains(&p.output);
+            let mic = p.mic_on && !p.input.is_empty() && crate::sound::names(true).contains(&p.input);
+            if audio.mic.is_some() && !mic { audio = Audio::default(); }
+            if present && mic && audio.mic.is_none() { drop(std::mem::take(&mut audio)); let r = Audio::open(&p); audio = r.0; if !r.1.is_empty() { shared.lock().unwrap().msg = r.1; } }
+            if !present && audio.out.is_some() { audio = Audio::default(); shared.lock().unwrap().msg = "Destination du soundboard déconnectée".into(); }
+            crate::auto::sync(&mut shared.lock().unwrap().p, audio.mic.is_some());
+        }
+        let mut s = shared.lock().unwrap();
+        audio.release_if_idle(&s.p);
+        let playing = std::array::from_fn(|i| audio.playing(i));
+        changed |= playing != s.playing || s.connected != dev.is_some();
+        s.playing = playing;
+        s.connected = dev.is_some();
+        drop(s);
+        if (changed || meters) && shown { wake(); }
+        if last_measure.elapsed() > Duration::from_secs(10) {
+            let (cpu_time, ram) = usage();
+            let cores = thread::available_parallelism().map_or(1, |n| n.get()) as f32;
+            let cpu = (cpu_time - last_cpu) / last_measure.elapsed().as_secs_f32() / cores * 100.0;
+            (last_cpu, last_measure) = (cpu_time, Instant::now());
+            let mut s = shared.lock().unwrap();
+            (s.cpu, s.ram) = (cpu, ram);
+            if shown { wake(); }
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("mesures.txt")) {
+                if f.metadata().map_or(0, |m| m.len()) < 100_000 {
+                    let state = if shown { "ouverte" } else if crate::tray::minimized() { "réduite" } else { "masquée" };
+                    let _ = writeln!(f, "après {} min | fenêtre {state} | CPU {cpu:.1} % | RAM privée {ram:.1} Mo", started.elapsed().as_secs() / 60);
+                }
+            }
+        }
+    }
+}
