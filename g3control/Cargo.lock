@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "g3control"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "egui",
  "egui-winit",

@@ -1,5 +1,8 @@
 # Changements
 
+## Version 2.3
+1. Mise à jour automatique activée : cette version est signée. Installe la à la main une fois, les suivantes seront proposées dans le logiciel.
+
 ## Version 2.2
 1. Mise à jour automatique : quand une nouvelle version sort, un bouton "Installer" apparaît. Le logiciel télécharge, vérifie la signature, installe puis se rouvre. Rien ne s'ouvre tout seul pendant que tu joues. Active si la version a été publiée avec la clé de signature.
 2. La table, les faders et les commandes USB ne changent pas.
