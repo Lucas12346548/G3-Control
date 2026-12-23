@@ -1,5 +1,9 @@
 # Changements
 
+## Version 2.0
+1. Le réglage "Volume micro" de la page Soundboard monte jusqu'à 1000 % (150 % avant). Il agit sur la voix envoyée à Discord par le câble virtuel. Une voix poussée fort peut saturer.
+2. Les commandes USB ne changent pas.
+
 ## Version 1.99
 1. Micro au choix sur une piste. Le choix d'une piste a une partie "Micros". Le fader règle le volume du micro, le bouton Mute le coupe, à l'écran et sur la table.
    Un micro retiré d'une piste coupée retrouve son son.

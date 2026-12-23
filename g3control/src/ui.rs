@@ -550,7 +550,11 @@ fn soundboard(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>,
             if switch(ui, &mut p.board_mute, "Couper le soundboard", "Coupe le son de tous les pads") { cmds.push(Cmd::Volumes); }
         });
         if ui.add(percent(&mut p.board_volume, 1.5).text("Volume soundboard")).changed() { cmds.push(Cmd::Volumes); }
-        if ui.add(percent(&mut p.mic_volume, 1.5).text("Volume micro")).changed() { cmds.push(Cmd::Volumes); }
+        // Jusqu'à dix fois la voix : au-delà de 100 % elle peut saturer
+        ui.scope(|ui| {
+            ui.spacing_mut().slider_width = 320.0;
+            if ui.add(percent(&mut p.mic_volume, 10.0).text("Volume micro (ce que Discord entend)")).changed() { cmds.push(Cmd::Volumes); }
+        });
         if flow_button(ui, "Actualiser les périphériques", "Chercher à nouveau les sorties et les micros") { view.outputs = names(false); view.inputs = names(true); use_cable(p, &view.outputs); re = true; }
         let warn = Color32::from_rgb(240, 130, 95);
         if !view.outputs.iter().any(|n| is_virtual(n)) {
