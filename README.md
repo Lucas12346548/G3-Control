@@ -120,8 +120,7 @@ L'installateur se compile ensuite avec [Inno Setup](https://jrsoftware.org/isinf
 
 1. Change le numéro dans `g3control/Cargo.toml`, `g3control/icon.rc` et `g3control-installeur/MAONO_G3_Control.iss`.
 2. Note les changements dans `CHANGEMENTS.md`.
-3. Compile le logiciel, puis l'installateur.
-4. Sur GitHub, crée une version (Releases) avec un tag comme `v2.2` et ajoute le fichier d'installation.
+3. Envoie les changements sur la branche `main`. GitHub compile le logiciel et l'installateur, puis publie la version dans Releases avec les notes. Une version déjà publiée n'est pas remplacée.
 
 ## Dossiers du dépôt
 

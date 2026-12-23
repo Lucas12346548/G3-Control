@@ -1,0 +1,67 @@
+# Compile G3 Control à chaque envoi et publie la version dans Releases si son numéro est nouveau.
+name: Publier
+
+on:
+  push:
+    branches: [main]
+    paths: ['g3control/**', 'g3control-installeur/**', '.github/workflows/publier.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logiciel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils de compilation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+      - name: Compiler
+        run: sh g3control/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logiciel
+          path: g3control/target/x86_64-pc-windows-gnu/release/g3control.exe
+          if-no-files-found: error
+
+  publier:
+    needs: logiciel
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: logiciel
+          path: g3control/target/x86_64-pc-windows-gnu/release
+      - name: Compiler l'installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc g3control-installeur\MAONO_G3_Control.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installateur
+          path: g3control-installeur/sortie/MAONO_G3_Control_Setup.exe
+          if-no-files-found: error
+      - name: Publier si la version est nouvelle
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' g3control/Cargo.toml | cut -d'"' -f2)
+          version=${version%.0}
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée."
+            exit 0
+          fi
+          # Les notes sont la partie "## Version X" de CHANGEMENTS.md
+          awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
+          gh release create "v$version" --target "$GITHUB_SHA" --title "G3 Control $version" --notes-file notes.md g3control-installeur/sortie/MAONO_G3_Control_Setup.exe
