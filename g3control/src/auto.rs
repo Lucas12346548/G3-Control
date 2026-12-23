@@ -15,7 +15,7 @@ unsafe fn id_of(d: &IMMDevice) -> Option<HSTRING> {
     CoTaskMemFree(Some(p.0 as *const c_void));
     id
 }
-unsafe fn name_of(d: &IMMDevice) -> Option<String> {
+pub unsafe fn name_of(d: &IMMDevice) -> Option<String> {
     let store = d.OpenPropertyStore(STGM_READ).ok()?;
     let value = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
     // Lecture directe de la chaîne (type VT_LPWSTR)
@@ -28,6 +28,26 @@ fn default_device(flow: EDataFlow, role: ERole) -> Option<(HSTRING, String)> {
         let d = enumerator()?.GetDefaultAudioEndpoint(flow, role).ok()?;
         Some((id_of(&d)?, name_of(&d)?))
     }
+}
+/// Empreinte des périphériques actifs et par défaut : elle change dès qu'on branche ou débranche.
+/// Elle ne lit que les identifiants, sans ouvrir aucun périphérique.
+pub fn signature() -> String {
+    let mut s = String::new();
+    unsafe {
+        let Some(e) = enumerator() else { return s };
+        for flow in [eRender, eCapture] {
+            for role in [eConsole, eCommunications] {
+                if let Some(id) = e.GetDefaultAudioEndpoint(flow, role).ok().and_then(|d| id_of(&d)) { s += &id.to_string_lossy(); }
+                s.push('|');
+            }
+        }
+        if let Ok(all) = e.EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE) {
+            for i in 0..all.GetCount().unwrap_or(0) {
+                if let Some(id) = all.Item(i).ok().and_then(|d| id_of(&d)) { s += &id.to_string_lossy(); s.push(';'); }
+            }
+        }
+    }
+    s
 }
 /// Premier périphérique actif dont le nom convient
 fn find(flow: EDataFlow, wanted: impl Fn(&str) -> bool) -> Option<HSTRING> {
@@ -66,7 +86,7 @@ fn set_default(id: &HSTRING) -> bool {
 }
 
 /// « Démarrer avec Windows » est coché
-fn autostart() -> bool {
+pub fn autostart() -> bool {
     let mut size = 0u32;
     unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), w!("G3Control"), RRF_RT_REG_SZ, None, None, Some(&mut size)).is_ok() }
 }

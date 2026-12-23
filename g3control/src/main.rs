@@ -148,7 +148,7 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
                     bundle(&p, &data_dir().join("sons"), false)
                 });
                 let mut s = shared.lock().unwrap();
-                match r { Ok(p) => { s.p = p; let _ = tx.send(Cmd::Reopen); let _ = tx.send(Cmd::Device); } Err(e) => s.msg = e }
+                match r { Ok(mut p) => { (p.wired, p.auto_done) = (s.p.wired, s.p.auto_done); s.p = p; let _ = tx.send(Cmd::Reopen); let _ = tx.send(Cmd::Device); } Err(e) => s.msg = e }
             }
         }
     }

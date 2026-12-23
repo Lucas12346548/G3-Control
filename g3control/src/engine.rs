@@ -1,6 +1,6 @@
 //! Un seul fil : table G3 (HID), volumes Windows (WASAPI) et soundboard.
 //! Il continue à tourner quand la fenêtre est réduite.
-use crate::sound::{data_dir, pad_color_index, write_profile, Audio, Profile};
+use crate::sound::{data_dir, is_virtual, pad_color_index, write_profile, Audio, Profile};
 use hidapi::{HidApi, HidDevice};
 use std::{collections::{BTreeMap, HashMap}, path::PathBuf, sync::{mpsc::Receiver, Arc, Mutex}, thread, time::{Duration, Instant}};
 use windows::core::{Interface, PWSTR};
@@ -10,6 +10,8 @@ use windows::Win32::System::{Com::*, Threading::*, ProcessStatus::*};
 
 pub const MASTER: &str = "Volume principal";
 pub const MICRO: &str = "Micro Windows";
+/// Début du nom d'un micro choisi sur une piste, suivi du nom du périphérique
+pub const MIC_PREFIX: &str = "Micro : ";
 
 #[derive(Default)]
 pub struct Shared {
@@ -28,7 +30,7 @@ pub struct Shared {
     pub cpu: f32,
     pub ram: f32,
 }
-pub enum Cmd { Level(usize, u8), Mute(usize), Assigned(usize), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
+pub enum Cmd { Level(usize, u8), Mute(usize), Assigned(usize), Release(usize, String), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
 
 // Protocole HID de la G3, tel que documenté par le projet KallePears/G3Mixer
 fn frame(cmd: u8, addr: u16, value: Option<u16>) -> [u8; 65] {
@@ -110,6 +112,7 @@ fn open() -> Option<HidDevice> {
 }
 fn release(d: &HidDevice) { for (a, v) in [(0x100b, 0), (0x2102, 100), (0x2103, 100)] { write(d, a, v); } }
 
+#[derive(Clone)]
 enum Target { App(ISimpleAudioVolume, Option<IAudioMeterInformation>), End(IAudioEndpointVolume, Option<IAudioMeterInformation>) }
 impl Target {
     unsafe fn get(&self) -> Option<u8> {
@@ -123,6 +126,10 @@ impl Target {
             Target::App(v, _) => { let _ = v.SetMasterVolume(x, n); let _ = v.SetMute(mute, n); }
             Target::End(v, _) => { let _ = v.SetMasterVolumeLevelScalar(x, n); let _ = v.SetMute(mute, n); }
         }
+    }
+    unsafe fn unmute(&self) {
+        let n = std::ptr::null();
+        match self { Target::App(v, _) => { let _ = v.SetMute(false, n); } Target::End(v, _) => { let _ = v.SetMute(false, n); } }
     }
     unsafe fn muted(&self) -> Option<bool> {
         let v = match self { Target::App(v, _) => v.GetMute(), Target::End(v, _) => v.GetMute() };
@@ -144,20 +151,61 @@ unsafe fn process_name(pid: u32) -> Option<(String, String)> {
     let path = String::from_utf16_lossy(&buf[..len as usize]);
     Some((path.rsplit('\\').next()?.trim_end_matches(".exe").to_string(), path.clone()))
 }
-unsafe fn scan(mic: &str, pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> windows::core::Result<Vec<(String, Target)>> {
-    let mut out = Vec::new();
+/// Objets Windows gardés d'une recherche à l'autre. Les recréer toutes les 2 secondes
+/// faisait monter la mémoire du programme sans fin.
+#[derive(Default)]
+struct Cache { key: String, built: Option<Instant>, listed: Option<Instant>, ends: Vec<(String, Target)>, managers: Vec<IAudioSessionManager2>, mics: Vec<String> }
+
+unsafe fn end_target(d: &IMMDevice) -> windows::core::Result<Target> { Ok(Target::End(d.Activate(CLSCTX_ALL, None)?, d.Activate(CLSCTX_ALL, None).ok())) }
+
+unsafe fn rebuild(c: &mut Cache, mic: &str, wanted: &[String]) -> windows::core::Result<()> {
+    (c.ends, c.managers, c.mics, c.listed) = Default::default();
     let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
     for (name, flow) in [(MASTER, eRender), (MICRO, eCapture)] {
         let found = if flow == eCapture { crate::auto::real_mic(mic) } else { e.GetDefaultAudioEndpoint(flow, eConsole).ok() };
-        if let Some(d) = found {
-            out.push((name.to_string(), Target::End(d.Activate(CLSCTX_ALL, None)?, d.Activate(CLSCTX_ALL, None).ok())));
-        }
+        if let Some(d) = found { c.ends.push((name.to_string(), end_target(&d)?)); }
     }
+    // Les vrais micros branchés (pas le câble virtuel)
+    let captures = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+    for i in 0..captures.GetCount()? {
+        let d = captures.Item(i)?;
+        let Some(name) = crate::auto::name_of(&d).filter(|n| !is_virtual(n)) else { continue };
+        let name = format!("{MIC_PREFIX}{name}");
+        if wanted.contains(&name) { if let Ok(t) = end_target(&d) { c.ends.push((name.clone(), t)); } }
+        c.mics.push(name);
+    }
+    Ok(())
+}
+/// Les gestionnaires de sessions de chaque sortie : c'est par eux qu'on voit les applications
+unsafe fn managers() -> windows::core::Result<Vec<IAudioSessionManager2>> {
+    let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
     let all = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+    let mut out = Vec::new();
     for i in 0..all.GetCount()? {
-        let Ok(m) = all.Item(i)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
-        let list = m.GetSessionEnumerator()?;
-        for j in 0..list.GetCount()? {
+        if let Ok(m) = all.Item(i)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) { out.push(m); }
+    }
+    Ok(out)
+}
+/// Cibles pilotables, et noms à proposer dans le choix d'une piste
+unsafe fn scan(cache: &mut Cache, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>) {
+    // Un périphérique gardé qui ne répond plus (pilote relancé) est repris tout de suite
+    if cache.ends.iter().any(|(_, t)| t.get().is_none()) { cache.key.clear(); }
+    let key = format!("{}|{mic}|{wanted:?}", crate::auto::signature());
+    // Reconstruit quand un périphérique change, et de toute façon toutes les 10 minutes
+    if cache.key != key || cache.built.map_or(true, |t| t.elapsed() > Duration::from_secs(600)) {
+        let done = rebuild(cache, mic, wanted).is_ok();
+        cache.key = if done { key } else { String::new() };
+        cache.built = Some(Instant::now());
+    }
+    // Renouvelés toutes les 10 secondes : une application ouverte entre-temps n'est jamais oubliée
+    if cache.listed.map_or(true, |t| t.elapsed() > Duration::from_secs(10)) {
+        cache.managers = managers().unwrap_or_default();
+        cache.listed = Some(Instant::now());
+    }
+    let mut out = cache.ends.clone();
+    for m in &cache.managers {
+        let Ok(list) = m.GetSessionEnumerator() else { continue };
+        for j in 0..list.GetCount().unwrap_or(0) {
             let Ok(c) = list.GetSession(j) else { continue };
             let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
             let Some((name, path)) = c2.GetProcessId().ok().and_then(|p| pids.get(&p).cloned().or_else(|| { let n = process_name(p)?; pids.insert(p, n.clone()); Some(n) })) else { continue };
@@ -165,7 +213,9 @@ unsafe fn scan(mic: &str, pids: &mut HashMap<u32, (String, String)>, paths: &mut
             if let Ok(v) = c.cast() { out.push((name, Target::App(v, c.cast().ok()))); }
         }
     }
-    Ok(out)
+    let mut names: Vec<String> = out.iter().map(|t| t.0.clone()).chain(cache.mics.iter().cloned()).collect();
+    names.sort(); names.dedup();
+    (out, names)
 }
 
 /// Mémoire privée résidente en octets : la colonne « Mémoire » du Gestionnaire des tâches
@@ -214,7 +264,10 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     };
     shared.lock().unwrap().msg = msg;
     let mut dev: Option<HidDevice> = None;
-    let mut targets = Vec::new();
+    let mut targets: Vec<(String, Target)> = Vec::new();
+    let mut cache = Cache::default();
+    // Dernière liste des périphériques vue par la surveillance du son
+    let (mut seen_devices, mut last_check) = (String::new(), Instant::now());
     let (mut last_scan, mut last_sync, mut last_open) = (None::<Instant>, Instant::now(), None::<Instant>);
     let mut seen: [Option<u8>; 4] = [None; 4];
     let mut pressed: [Option<Instant>; 4] = [None; 4];
@@ -280,7 +333,13 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 Cmd::Level(i, v) => { s.level[i] = v; apply[i] = true; }
                 Cmd::Mute(i) => { s.p.mutes[i] = !s.p.mutes[i]; apply[i] = true;
                     if let Some(d) = &dev { mute_leds(d, &s.p, &mut sent_led); } }
-                Cmd::Assigned(i) => { apply[i] = true; seen[i] = None; seen_mute[i] = None; }
+                Cmd::Assigned(i) => { apply[i] = true; seen[i] = None; seen_mute[i] = None; last_scan = None; }
+                // Retiré d'une piste coupée : on rend le son, sinon le micro resterait muet sans bouton
+                Cmd::Release(t, name) => {
+                    if s.p.mutes[t] { for (n, target) in &targets { if *n == name { unsafe { target.unmute() } } } }
+                    if s.p.assign[t].is_empty() && s.p.mutes[t] { s.p.mutes[t] = false; if let Some(d) = &dev { mute_leds(d, &s.p, &mut sent_led); } }
+                    seen_mute[t] = None;
+                }
                 // Un appui lance le son, un deuxième appui pendant la lecture l'arrête.
                 // Un même appui reçu deux fois de suite ne compte qu'une fois.
                 Cmd::Play(i) if pressed[i].map_or(false, |t| t.elapsed() < Duration::from_millis(250)) => {}
@@ -330,11 +389,12 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         if due(last_scan, if shown { 2000 } else { 3000 }) {
             if last_purge.elapsed() > Duration::from_secs(60) { pids.clear(); last_purge = Instant::now(); }
             let mut paths = BTreeMap::new();
-            let mic = shared.lock().unwrap().p.input.clone();
-            targets = unsafe { scan(&mic, &mut pids, &mut paths) }.unwrap_or_default();
+            let (mic, wanted) = { let s = shared.lock().unwrap();
+                let wanted: Vec<String> = s.p.assign.iter().flatten().filter(|a| a.starts_with(MIC_PREFIX)).cloned().collect();
+                (s.p.input.clone(), wanted) };
+            let (found, names) = unsafe { scan(&mut cache, &mic, &wanted, &mut pids, &mut paths) };
+            targets = found;
             last_scan = Some(Instant::now());
-            let mut names: Vec<String> = targets.iter().map(|t| t.0.clone()).collect();
-            names.sort(); names.dedup();
             let mut s = shared.lock().unwrap();
             // Une appli qui réapparaît reprend le niveau de sa piste
             for i in 0..4 { if s.p.assign[i].iter().any(|a| names.contains(a) && !s.apps.contains(a)) && dev.is_some() { apply[i] = true; } }
@@ -377,7 +437,8 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 if (peak - s.peak[i]).abs() > 0.04 || (peak == 0.0 && s.peak[i] != 0.0) { meters = true; s.peak[i] = peak; }
             }
         }
-        if lost { dev = None; }
+        // Table débranchée : ses entrées et sorties audio sont à rouvrir
+        if lost { dev = None; audio = Audio::default(); seen_devices.clear(); last_audio = Instant::now(); }
         if last_save.elapsed() > Duration::from_secs(1) {
             last_save = Instant::now();
             let s = shared.lock().unwrap();
@@ -386,13 +447,23 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         // Au démarrage de Windows, la sortie audio peut arriver en retard
         if last_audio.elapsed() > Duration::from_secs(if audio.out.is_some() { 15 } else { 5 }) {
             last_audio = Instant::now();
-            // Câble apparu après le redémarrage, micro branché en retard : tout se règle ici
-            let p = { let mut s = shared.lock().unwrap(); crate::auto::prepare(&mut s.p); s.p.clone() };
-            let present = !p.output.is_empty() && crate::sound::names(false).contains(&p.output);
-            let mic = p.mic_on && !p.input.is_empty() && crate::sound::names(true).contains(&p.input);
-            if audio.mic.is_some() && !mic { audio = Audio::default(); }
-            if present && mic && audio.mic.is_none() { drop(std::mem::take(&mut audio)); let r = Audio::open(&p); audio = r.0; if !r.1.is_empty() { shared.lock().unwrap().msg = r.1; } }
-            if !present && audio.out.is_some() { audio = Audio::default(); shared.lock().unwrap().msg = "Destination du soundboard déconnectée".into(); }
+            // La liste complète des périphériques n'est relue que si quelque chose a changé :
+            // la relire à chaque fois coûtait du CPU et de la mémoire
+            let devices = crate::auto::signature();
+            let broken = audio.broken();
+            let retry = shared.lock().unwrap().p.mic_on && audio.mic.is_none() && last_check.elapsed() > Duration::from_secs(60);
+            if broken { audio = Audio::default(); }
+            if broken || retry || devices != seen_devices {
+                (seen_devices, last_check) = (devices, Instant::now());
+                // Câble apparu après le redémarrage, micro branché en retard : tout se règle ici
+                let p = { let mut s = shared.lock().unwrap(); crate::auto::prepare(&mut s.p); s.p.clone() };
+                let present = !p.output.is_empty() && crate::sound::names(false).contains(&p.output);
+                let mic = p.mic_on && !p.input.is_empty() && crate::sound::names(true).contains(&p.input);
+                if audio.mic.is_some() && !mic { audio = Audio::default(); }
+                // Un son en cours n'est jamais coupé pour réessayer d'ouvrir le micro
+                if present && mic && audio.mic.is_none() && !audio.busy() { drop(std::mem::take(&mut audio)); let r = Audio::open(&p); audio = r.0; if !r.1.is_empty() { shared.lock().unwrap().msg = r.1; } }
+                if !present && audio.out.is_some() { audio = Audio::default(); shared.lock().unwrap().msg = "Destination du soundboard déconnectée".into(); }
+            }
             crate::auto::sync(&mut shared.lock().unwrap().p, audio.mic.is_some());
         }
         let mut s = shared.lock().unwrap();
@@ -412,11 +483,11 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             (s.cpu, s.ram) = (cpu, ram);
             if shown { wake(); }
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("mesures.txt")) {
-                if f.metadata().map_or(0, |m| m.len()) < 100_000 {
-                    let state = if shown { "ouverte" } else if crate::tray::minimized() { "réduite" } else { "masquée" };
-                    let _ = writeln!(f, "après {} min | fenêtre {state} | CPU {cpu:.1} % | RAM privée {ram:.1} Mo", started.elapsed().as_secs() / 60);
-                }
+            let log = data_dir().join("mesures.txt");
+            if std::fs::metadata(&log).map_or(false, |m| m.len() > 100_000) { let _ = std::fs::rename(&log, data_dir().join("mesures_precedent.txt")); }
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+                let state = if shown { "ouverte" } else if crate::tray::minimized() { "réduite" } else { "masquée" };
+                let _ = writeln!(f, "après {} min | fenêtre {state} | CPU {cpu:.1} % | RAM privée {ram:.1} Mo", started.elapsed().as_secs() / 60);
             }
         }
     }

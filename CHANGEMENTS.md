@@ -1,5 +1,18 @@
 # Changements
 
+## Version 1.99
+1. Micro au choix sur une piste. Le choix d'une piste a une partie "Micros". Le fader règle le volume du micro, le bouton Mute le coupe, à l'écran et sur la table.
+   Un micro retiré d'une piste coupée retrouve son son.
+2. Mémoire : les objets audio de Windows sont gardés au lieu d'être recréés toutes les 2 secondes (la liste des applications est renouvelée toutes les 10 secondes). La liste complète des périphériques n'est relue que quand un appareil est branché ou débranché.
+3. Mémoire : défiler une page ou changer la taille de la fenêtre n'ajoute plus d'états à chaque fois.
+4. Un son en cours n'est plus coupé quand le logiciel réessaie d'ouvrir le micro.
+5. Après avoir débranché la table ou le micro, le son se rouvre tout seul.
+6. La coche "Démarrer avec Windows" du menu près de l'horloge suit le réglage de la fenêtre.
+7. Le journal des mesures de RAM repart quand il est plein au lieu de s'arrêter.
+8. Le profil ne peut plus être à moitié écrit si le PC s'éteint.
+9. "Retirer" arrête aussi le son du pad. L'import d'un profil garde le réglage du micro Windows de ce PC.
+10. Les commandes USB ne changent pas.
+
 ## Version 1.98
 1. Le menu des touches de chaque pad propose "Aucune". Le pad reste utilisable à l'écran et sur la table.
 2. Les commandes USB ne changent pas.

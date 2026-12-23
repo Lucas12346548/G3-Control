@@ -77,7 +77,12 @@ pub fn spawn(event: HANDLE, shared: Arc<Mutex<Shared>>, tx: Sender<Cmd>, ui: Eve
         };
         unsafe {
             let mut m = MSG::default();
-            while GetMessageW(&mut m, HWND::default(), 0, 0).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
+            while GetMessageW(&mut m, HWND::default(), 0, 0).as_bool() {
+                // La coche du menu suit le réglage, même changé dans la fenêtre
+                auto.set_checked(crate::auto::autostart());
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
         }
     });
 }

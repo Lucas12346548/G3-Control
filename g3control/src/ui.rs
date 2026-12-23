@@ -162,7 +162,8 @@ fn label(p: &egui::Painter, pos: egui::Pos2, anchor: Align2, text: &str, size: f
 fn label_two_lines(p: &egui::Painter, center: egui::Pos2, text: &str, size: f32, color: Color32, max_width: f32) {
     // Un mot trop large pour la case : on réduit la lettre plutôt que de le couper
     let longest = text.split_whitespace().map(|w| p.layout_no_wrap(w.to_string(), FontId::proportional(size), color).size().x).fold(0.0, f32::max);
-    let size = if longest > max_width { (size * max_width / longest * 0.94).max(10.0) } else { size };
+    // Taille entière : chaque taille différente garde une police de plus en mémoire
+    let size = if longest > max_width { (size * max_width / longest * 0.94).floor().max(10.0) } else { size };
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(size), color);
     job.halign = egui::Align::Center;
     job.wrap = egui::text::TextWrapping { max_width, max_rows: 2, ..Default::default() };
@@ -208,9 +209,9 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, te
 }
 /// Bouton dans une page qui défile, à sa taille naturelle
 fn flow_button(ui: &mut Ui, text: &str, tip: &str) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(text_width(ui, text, 13.0) + 26.0, 30.0), Sense::hover());
-    let id = ui.id().with(("btn", rect.min.x as i32, rect.min.y as i32));
-    button(ui, rect, id, BTN, None, text, TEXT).on_hover_text(tip).clicked()
+    let (rect, place) = ui.allocate_exact_size(vec2(text_width(ui, text, 13.0) + 26.0, 30.0), Sense::hover());
+    // Identifiant stable : avec la position, chaque cran de défilement gardait un état de plus en mémoire
+    button(ui, rect, place.id.with("btn"), BTN, None, text, TEXT).on_hover_text(tip).clicked()
 }
 /// Choix exclusif : la case choisie est pleine
 fn segmented(ui: &mut Ui, rect: Rect, id: &str, choices: &[(&str, &str)], selected: usize) -> Option<usize> {
@@ -250,7 +251,14 @@ fn card() -> egui::Frame { egui::Frame::none().fill(CARD).rounding(14.0).stroke(
 
 // ---------------------------------------------------------------- page d'accueil
 
+fn is_mic(name: &str) -> bool { name == engine::MICRO || name.starts_with(engine::MIC_PREFIX) }
+/// « Micro : Microphone (TONOR TD510) » s'affiche « TONOR TD510 »
+fn short_name(name: &str) -> String {
+    let Some(device) = name.strip_prefix(engine::MIC_PREFIX) else { return name.into() };
+    match (device.find('('), device.rfind(')')) { (Some(a), Some(b)) if b > a + 1 => device[a + 1..b].into(), _ => device.into() }
+}
 fn special(name: &str) -> Option<Icon> {
+    if name.starts_with(engine::MIC_PREFIX) { return Some(Icon::Mic); }
     match name { n if n == engine::MASTER => Some(Icon::Speaker), n if n == engine::MICRO => Some(Icon::Mic), "Sons système" => Some(Icon::Bell), _ => None }
 }
 /// Icône de l'application ; à défaut, son initiale
@@ -315,7 +323,7 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
             ui.painter().circle_filled(c, 9.0, BTN);
             label(ui.painter(), c, Align2::CENTER_CENTER, &format!("+{}", apps.len() - 1), 11.0, TEXT, 18.0);
         }
-        label(ui.painter(), pos2(cx, head.bottom() - 11.0), Align2::CENTER_CENTER, &apps[0], 13.0, TEXT, head.width() - 4.0);
+        label(ui.painter(), pos2(cx, head.bottom() - 11.0), Align2::CENTER_CENTER, &short_name(&apps[0]), 13.0, TEXT, head.width() - 4.0);
         if resp.on_hover_text(format!("{}\nClique pour changer", apps.join(", "))).clicked() { assets.picker = Some(i); }
     }
 
@@ -350,7 +358,8 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
         draw_icon(ui.painter(), if muted { Icon::MicOff } else { Icon::Mic }, mute_rect.center(), 17.0, OFF);
     } else {
         let (fill, icon, text) = if muted { (RED, Icon::MicOff, "Muet") } else { (BTN, Icon::Mic, "Mute") };
-        let tip = if muted { format!("Réactiver le son de la piste {}", i + 1) } else { format!("Couper le son de la piste {}", i + 1) };
+        let what = if apps.iter().all(|a| is_mic(a)) { "le micro" } else { "le son" };
+        let tip = if muted { format!("Réactiver {what} de la piste {}", i + 1) } else { format!("Couper {what} de la piste {}", i + 1) };
         if button(ui, mute_rect, Id::new(("mute", i)), fill, Some(icon), text, TEXT).on_hover_text(tip).clicked() { cmds.push(Cmd::Mute(i)); }
     }
 }
@@ -379,7 +388,7 @@ fn progress_border(p: &egui::Painter, r: Rect, radius: f32, fraction: f32, strok
 fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, cmds: &mut Vec<Cmd>, motion: bool) {
     let pad = &s.p.pads[i];
     let empty = pad.file.is_none();
-    let id = Id::new(("pad", i, r.width() as i32));
+    let id = Id::new(("pad", i, view.page));
     let resp = ui.interact(r, id, Sense::click());
     let time = ui.ctx().style().animation_time;
     let hover = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), time);
@@ -410,7 +419,7 @@ fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, cmds: &mut V
             _ => { ui.painter().rect_stroke(body, 13.0, Stroke::new(3.0_f32, ACCENT)); }
         }
     }
-    let tip = if empty { format!("Choisir le son du pad {}", i + 1) } else { format!("Jouer ou arrêter le son du pad {} ({})", i + 1, key_name(s.p.keys[i]).to_lowercase()) };
+    let tip = if empty { format!("Choisir le son du pad {}", i + 1) } else { format!("Jouer ou arrêter le son du pad {} ({})", i + 1, key_name(s.p.keys[i]).replacen('T', "t", 1).replacen('A', "a", 1)) };
     if resp.on_hover_text(tip).clicked() { if empty { view.dialog = Some(Dialog::Sound(i)); } else { cmds.push(Cmd::Play(i)); } }
 }
 
@@ -458,35 +467,50 @@ fn home(ui: &mut Ui, area: Rect, s: &mut Shared, view: &mut View, assets: &mut A
     }
 }
 
+/// Une ligne du choix d'une piste : application ou micro
+fn choice(ui: &mut Ui, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>, i: usize, a: String) {
+    let mine = s.p.assign[i].contains(&a);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), ui.ctx().style().animation_time);
+    ui.painter().rect_filled(r, 8.0, lerp(if mine { ACCENT_BG } else { CARD }, BTN, hover));
+    let path = s.paths.get(&a).or(s.p.paths.get(&a));
+    app_icon(ui, assets, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(26.0)), &a, path);
+    let other = (0..4).find(|&t| t != i && s.p.assign[t].contains(&a));
+    let name = short_name(&a);
+    let text = match other { Some(t) => format!("{name} (piste {})", t + 1), None => name };
+    label(ui.painter(), pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, &text, 14.0, TEXT, r.width() - 92.0);
+    switch_shape(ui, Rect::from_min_size(pos2(r.right() - 44.0, r.center().y - 9.0), vec2(34.0, 18.0)), Id::new(("app", &a)), mine);
+    let tip = if mine { "Retirer de cette piste" } else { "Mettre sur cette piste" };
+    if resp.on_hover_text(format!("{}\n{tip}", a.strip_prefix(engine::MIC_PREFIX).unwrap_or(&a))).clicked() {
+        // une appli ou un micro n'appartient qu'à une piste
+        for t in 0..4 { if s.p.assign[t].contains(&a) { s.p.assign[t].retain(|x| x != &a); cmds.push(Cmd::Release(t, a.clone())); } }
+        if !mine { s.p.assign[i].push(a); }
+        cmds.push(Cmd::Assigned(i));
+    }
+}
+
 /// Fenêtre de choix des applications d'une piste
 fn picker(ctx: &egui::Context, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>) {
     let Some(i) = assets.picker else { return };
     let mut close = ctx.input(|x| x.key_pressed(egui::Key::Escape));
-    egui::Window::new(format!("Applis de la piste {}", i + 1)).id(Id::new("picker")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+    egui::Window::new(format!("Piste {} : applis et micros", i + 1)).id(Id::new("picker")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
         ui.set_width(300.0);
         let mut all = s.apps.clone();
         for a in &s.p.assign[i] { if !all.contains(a) { all.push(a.clone()); } }
-        if all.is_empty() { ui.label("Lance d'abord ton application."); }
-        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-            for a in all {
-                let mine = s.p.assign[i].contains(&a);
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
-                let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), ui.ctx().style().animation_time);
-                ui.painter().rect_filled(r, 8.0, lerp(if mine { ACCENT_BG } else { CARD }, BTN, hover));
-                let path = s.paths.get(&a).or(s.p.paths.get(&a));
-                app_icon(ui, assets, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(26.0)), &a, path);
-                let other = (0..4).find(|&t| t != i && s.p.assign[t].contains(&a));
-                let text = match other { Some(t) => format!("{a} (piste {})", t + 1), None => a.clone() };
-                label(ui.painter(), pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, &text, 14.0, TEXT, r.width() - 92.0);
-                switch_shape(ui, Rect::from_min_size(pos2(r.right() - 44.0, r.center().y - 9.0), vec2(34.0, 18.0)), Id::new(("app", &a)), mine);
-                if resp.on_hover_text(if mine { "Retirer de cette piste" } else { "Mettre sur cette piste" }).clicked() {
-                    // une appli n'appartient qu'à une piste
-                    for t in &mut s.p.assign { t.retain(|x| x != &a); }
-                    if !mine { s.p.assign[i].push(a); }
-                    cmds.push(Cmd::Assigned(i));
-                }
-            }
+        let (mics, apps): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| is_mic(a));
+        egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
+            if apps.is_empty() { ui.label("Lance d'abord ton application."); }
+            for a in apps { choice(ui, s, assets, cmds, i, a); }
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Micros").color(DIM));
+            for a in mics { choice(ui, s, assets, cmds, i, a); }
         });
+        // Discord ne reçoit que le micro réglé dans Soundboard : on le dit s'il est différent
+        let chosen = s.p.assign[i].iter().find_map(|a| a.strip_prefix(engine::MIC_PREFIX));
+        if s.p.wired && chosen.map_or(false, |c| c != s.p.input) {
+            let used = short_name(&format!("{}{}", engine::MIC_PREFIX, s.p.input));
+            ui.colored_label(Color32::from_rgb(240, 130, 95), format!("Discord reçoit « {used} ». Pour le couper dans Discord, choisis le sur la piste."));
+        }
         ui.add_space(6.0);
         if flow_button(ui, "Terminé", "Fermer la liste") { close = true; }
     });
@@ -566,7 +590,7 @@ fn soundboard(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>,
             if keys_menu.inner.is_none() { keys_menu.response.on_hover_text("Touche du clavier, quand la fenêtre est active"); }
             ui.horizontal(|ui| {
                 if flow_button(ui, "Importer", "Choisir un fichier WAV, MP3, OGG ou FLAC") { view.dialog = Some(Dialog::Sound(i)); }
-                if flow_button(ui, "Retirer", "Retirer le son de ce pad") { s.p.pads[i].file = None; }
+                if flow_button(ui, "Retirer", "Retirer le son de ce pad") { if s.playing[i] { cmds.push(Cmd::Play(i)); } s.p.pads[i].file = None; }
             });
             let file = s.p.pads[i].file.as_ref().and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).unwrap_or("Aucun fichier".into());
             ui.add(egui::Label::new(egui::RichText::new(file).color(DIM)).truncate(true));

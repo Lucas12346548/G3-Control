@@ -18,8 +18,8 @@ Windows 10 ou 11, 64 bits.
 
 ## Ce que fait le logiciel
 
-1. Un volume par fader pour les applications de ton choix.
-2. Boutons Mute, voyants, réduction du bruit et retour casque.
+1. Un volume par fader pour les applications ou le micro de ton choix.
+2. Boutons Mute (applications et micros), voyants, réduction du bruit et retour casque.
 3. Couleurs de la table et profils.
 4. Soundboard à 4 pads : sons WAV, MP3, OGG ou FLAC, 8 couleurs, touche au choix ou aucune. Un deuxième appui arrête le son.
 5. Envoi de la voix et des sons vers Discord par le câble virtuel VB-CABLE.

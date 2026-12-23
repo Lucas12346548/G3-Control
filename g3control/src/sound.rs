@@ -1,7 +1,7 @@
 use rodio::cpal::{self, traits::{DeviceTrait, HostTrait, StreamTrait}};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, fs, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::VecDeque, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Pad { pub name: String, pub file: Option<PathBuf>, pub volume: f32, pub color: [u8; 3] }
@@ -54,7 +54,9 @@ pub fn read_profile(p: &Path) -> Result<Profile, String> {
 }
 pub fn write_profile(p: &Path, pr: &Profile) -> Result<(), String> {
     let s = serde_json::to_string_pretty(pr).map_err(|e| e.to_string())?;
-    fs::write(p, s).map_err(|e| e.to_string())
+    // Écriture à part puis remplacement : une coupure du PC ne laisse jamais un profil à moitié écrit
+    let tmp = p.with_extension("tmp");
+    fs::write(&tmp, s).and_then(|_| fs::rename(&tmp, p)).map_err(|e| e.to_string())
 }
 /// Copie le profil et ses sons dans `dir`. `relative` rend le dossier transportable.
 pub fn bundle(pr: &Profile, dir: &Path, relative: bool) -> Result<Profile, String> {
@@ -140,6 +142,8 @@ pub struct Audio {
     pub echo: [Option<Sink>; 4],
     mon: Option<(OutputStream, OutputStreamHandle)>,
     pub mic: Option<(cpal::Stream, Sink)>,
+    /// Levé par Windows quand le micro ouvert ne répond plus
+    failed: Arc<AtomicBool>,
 }
 impl Audio {
     /// Sans mélange de la voix, rien n'est ouvert avant la lecture d'un pad.
@@ -152,9 +156,13 @@ impl Audio {
     }
     /// Referme les sorties dès que plus aucun son ne joue
     pub fn release_if_idle(&mut self, p: &Profile) {
-        let busy = self.sinks.iter().chain(self.echo.iter()).flatten().any(|s| !s.empty());
-        if !p.mic_on && self.out.is_some() && !busy { *self = Audio::default(); }
+        // Un son terminé est libéré tout de suite
+        for s in self.sinks.iter_mut().chain(self.echo.iter_mut()) { if s.as_ref().map_or(false, |s| s.empty()) { *s = None; } }
+        if !p.mic_on && self.out.is_some() && !self.busy() { *self = Audio::default(); }
     }
+    /// Un son est en train de jouer
+    pub fn busy(&self) -> bool { self.sinks.iter().chain(self.echo.iter()).flatten().any(|s| !s.empty()) }
+    pub fn broken(&self) -> bool { self.failed.load(Ordering::Relaxed) }
     fn streams(p: &Profile) -> (Self, String) {
         let mut a = Audio::default();
         let Some(dev) = device(&p.output, false) else { return (a, "Choisis une sortie".into()) };
@@ -175,6 +183,7 @@ impl Audio {
         let cfg = dev.default_input_config().map_err(|e| e.to_string())?.config();
         let buf = Arc::new(Mutex::new(VecDeque::with_capacity(8192)));
         let writer = buf.clone();
+        let failed = self.failed.clone();
         // Environ 60 ms maximum pour limiter la latence
         let max = cfg.sample_rate.0 as usize * cfg.channels as usize * 60 / 1000;
         let stream = dev.build_input_stream(&cfg, move |data: &[f32], _: &_| {
@@ -182,7 +191,7 @@ impl Audio {
                 b.extend(data.iter().copied());
                 while b.len() > max { for _ in 0..cfg.channels { b.pop_front(); } }
             }
-        }, |e| eprintln!("micro : {e}"), None).map_err(|e| e.to_string())?;
+        }, move |e| { eprintln!("micro : {e}"); failed.store(true, Ordering::Relaxed); }, None).map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
         let (_, handle) = self.out.as_ref().ok_or("Sortie fermée")?;
         let sink = Sink::try_new(handle).map_err(|e| e.to_string())?;
