@@ -8,7 +8,7 @@ G3 Control est un projet indépendant. Il n'est ni affilié ni approuvé par MAO
 
 ## Télécharger
 
-[Télécharge MAONO_G3_Control_Setup.exe dans la dernière version](https://github.com/Lucas12346548/G3-Control/releases/latest)
+[Télécharge l'installateur (fichier .exe) dans la dernière version](https://github.com/Lucas12346548/G3-Control/releases/latest)
 
 1. Lance le fichier.
 2. Le programme n'est pas signé. Si Windows affiche "Windows a protégé votre ordinateur", clique sur "Informations complémentaires" puis "Exécuter quand même".
