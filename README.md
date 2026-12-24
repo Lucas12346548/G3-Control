@@ -29,6 +29,16 @@ G3 Control est un projet indépendant. Il n'est ni affilié ni approuvé par MAO
 
 Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peut démarrer avec Windows et rester près de l'horloge.
 
+## Menu près de l'horloge et thèmes
+
+Un clic droit sur l'icône ouvre le menu : les quatre sons, le mute des pistes, les lumières de la table et le mode jeu, sans ouvrir la fenêtre.
+
+À la première installation, une présentation te fait choisir ton thème et te montre les fonctions. Tu peux la passer, et la revoir depuis Paramètres.
+
+<p align="center"><img src="images/bienvenue.png" width="560" alt="Présentation avec le choix du thème"> <img src="images/menu.png" width="230" alt="Menu près de l'horloge"></p>
+
+Le mode jeu ferme la fenêtre quand un jeu passe en plein écran sur le même écran. Sans fenêtre, le logiciel utilise moins de 1 Mo de mémoire (mesuré sur Windows Server 2025, sans table).
+
 ## Installation en images
 
 [Télécharge MAONO_G3_Control_Setup.exe](https://github.com/Lucas12346548/G3-Control/releases/latest/download/MAONO_G3_Control_Setup.exe), puis lance le.

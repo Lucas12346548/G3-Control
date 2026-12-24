@@ -1,5 +1,13 @@
 # Changements
 
+## Version 2.6
+1. Nouveau menu près de l'horloge (clic droit) : les quatre sons, le mute des pistes, les lumières de la table, le mode jeu et la mise à jour.
+2. Présentation à la première installation, avec le choix du thème et un bouton "Passer". Elle se relance depuis Paramètres.
+3. Six thèmes : Sombre, Minuit, Violet, Clair, Sakura, Menthe.
+4. Mode jeu : un jeu en plein écran sur le même écran ferme la fenêtre de G3.
+5. Mémoire mesurée sur Windows Server 2025 sans table : moins de 1 Mo sans fenêtre.
+6. La table, les faders et les commandes USB ne changent pas.
+
 ## Version 2.5
 1. Nouveau bouton lien sur chaque piste : il envoie le son de la piste dans ton micro, par le câble virtuel. Il suit le volume de la piste et se coupe avec Mute. Testé sur Windows Server 2025.
 2. La table, les faders et les commandes USB ne changent pas.
