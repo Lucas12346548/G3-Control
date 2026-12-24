@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Force $dossier | Out-Null
 Set-Location $dossier
 
 function Faire-Confiance($dossierPilote) {
-    foreach ($cat in Get-ChildItem $dossierPilote -Recurse -Filter *.cat) {
+    foreach ($cat in Get-ChildItem $dossierPilote -Recurse -Include *.cat, *.sys) {
         $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate
         if ($cert) {
             $magasin = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine')
@@ -30,7 +30,11 @@ Expand-Archive scream.zip scream -Force
 Faire-Confiance scream
 $inf = Get-ChildItem scream -Recurse -Filter Scream.inf | Where-Object FullName -match 'x64' | Select-Object -First 1
 $devcon = Get-ChildItem scream -Recurse -Filter devcon-x64.exe | Select-Object -First 1
-& $devcon.FullName install $inf.FullName '*Scream'
+$p = Start-Process $devcon.FullName -ArgumentList 'install', "`"$($inf.FullName)`"", '*Scream' -PassThru -NoNewWindow
+if (-not $p.WaitForExit(120000)) {
+    Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "fenêtre ouverte : $($_.ProcessName) « $($_.MainWindowTitle) »" }
+    throw 'installation de la deuxième carte sans réponse'
+}
 Restart-Service audiosrv -Force
 Start-Sleep 10
 
