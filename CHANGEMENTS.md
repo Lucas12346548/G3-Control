@@ -1,5 +1,10 @@
 # Changements
 
+## Version 2.4
+1. Les pages Soundboard et Paramètres sont refaites. "Couper le soundboard" s'appelle maintenant "Couper les sons".
+2. Mémoire : fenêtre fermée, le logiciel rend sa mémoire à Windows.
+3. La table, les faders et les commandes USB ne changent pas.
+
 ## Version 2.3
 1. Mise à jour automatique activée : cette version est signée. Installe la à la main une fois, les suivantes seront proposées dans le logiciel.
 
