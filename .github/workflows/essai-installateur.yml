@@ -1,4 +1,4 @@
-# Essai sur un vrai Windows : la 2.2 publiée est installée, puis le vrai installateur récent la met à jour
+# Essai sur un vrai Windows : la 2.3 publiée est installée, puis le vrai installateur récent la met à jour
 # avec les mêmes options que la mise à jour automatique du logiciel.
 name: Essai de l'installateur publié
 
@@ -22,7 +22,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release download v2.2 -R $env:GITHUB_REPOSITORY -p MAONO_G3_Control_Setup.exe -D ancien
+          gh release download v2.3 -R $env:GITHUB_REPOSITORY -p MAONO_G3_Control_Setup.exe -D ancien
           $derniere = (gh release view -R $env:GITHUB_REPOSITORY --json tagName -q .tagName).TrimStart('v')
           gh release download "v$derniere" -R $env:GITHUB_REPOSITORY -p MAONO_G3_Control_Setup.exe -D nouveau
 
