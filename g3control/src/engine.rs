@@ -53,7 +53,7 @@ fn frame(cmd: u8, addr: u16, value: Option<u16>) -> [u8; 65] {
     out
 }
 /// Journal des échanges utiles au diagnostic du Mute (effacé à chaque lancement)
-fn journal(line: String) {
+pub fn journal(line: String) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("journal_hid.txt")) {
         if f.metadata().map_or(0, |m| m.len()) < 200_000 { let _ = writeln!(f, "{line}"); }

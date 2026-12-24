@@ -50,6 +50,13 @@ function Mesurer($volume) {
     $ecoute = Start-Process $son -ArgumentList 'boucle', '"Voicemeeter VAIO"', '34' -PassThru -NoNewWindow -RedirectStandardOutput ecoute.txt
     $joue = Start-Process $son -ArgumentList 'jouer', '"Speakers (VB-Audio Virtual Cable)"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
     $joue.WaitForExit(); $ecoute.WaitForExit()
+    Write-Host "fils de G3 : $((Get-Process g3control).Threads.Count)"
+    Get-Content "$reglages\journal_hid.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "journal : $_" }
+    Write-Host "profil : $(Get-Content "$reglages\profile.json" -Raw -Encoding UTF8)"
+    # La source elle-même : le son joué doit ressortir du câble
+    $joue = Start-Process $son -ArgumentList 'jouer', '"Speakers (VB-Audio Virtual Cable)"' -PassThru -NoNewWindow -RedirectStandardOutput joue2.txt
+    & $son ecouter 'CABLE Output' 6 | Select-String 'seconde +[3-5]' | ForEach-Object { Write-Host "cable : $_" }
+    Stop-Process -Id $joue.Id -Force -ErrorAction SilentlyContinue
     $niveaux = @{}
     foreach ($l in Get-Content ecoute.txt) { Write-Host $l; if ($l -match '^seconde\s+(\d+) : ([\d.,]+)') { $niveaux[[int]$Matches[1]] = [double]($Matches[2] -replace ',', '.') } }
     return @(@(3, 4, 5), @(11, 12, 13), @(19, 20, 21), @(27, 28, 29) | ForEach-Object { ($_ | ForEach-Object { $niveaux[$_] } | Measure-Object -Average).Average })
@@ -73,4 +80,4 @@ foreach ($cas in @(@('"CABLE Output"', 'le câble'), @('"Voicemeeter Out"', 'un 
     if (-not ($journal -match $attendu)) { throw "G3 n'a pas vu que Discord enregistre $attendu" }
 }
 Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
-if ($fort[1] -lt $normal[1] * 4) { throw 'à 970 % la voix faible n''est pas nettement plus forte' }
+if ($normal[0] -lt 0.1 -or $fort[1] -lt $normal[1] * 4) { throw 'à 970 % la voix faible n''est pas nettement plus forte' }

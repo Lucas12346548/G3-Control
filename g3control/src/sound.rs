@@ -256,6 +256,7 @@ impl Audio {
         let msg = if !p.mic_on { String::new() }
             else if is_virtual(&p.input) { "Choisis ton vrai micro, pas le câble (boucle audio)".into() }
             else { a.start_mic(p).err().map(explain).unwrap_or_default() };
+        if p.mic_on { crate::engine::journal(format!("mélange de la voix : {} vers {} : {}", p.input, p.output, if a.mic.is_some() { "ouvert" } else { &msg })); }
         // Un câble baissé dans Windows rendrait la voix faible quel que soit le réglage de G3
         if a.mic.is_some() { crate::auto::full_volume(&p.output); }
         (a, msg)
