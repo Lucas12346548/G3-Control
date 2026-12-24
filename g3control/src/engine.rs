@@ -17,6 +17,8 @@ pub const MIC_PREFIX: &str = "Micro : ";
 #[derive(Default)]
 pub struct Shared {
     pub p: Profile,
+    /// Mode jeu : la fenêtre doit se fermer
+    pub hide: bool,
     pub connected: bool,
     pub level: [u8; 4],
         pub peak: [f32; 4],
@@ -297,6 +299,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     let (mut last_cpu, mut last_measure) = (usage().0, Instant::now());
     let (mut saved, mut last_save, mut last_audio) = (None::<Profile>, Instant::now(), Instant::now());
     let mut next_trim = Instant::now() + Duration::from_secs(5);
+    let mut last_game = Instant::now();
     let (mut heard_before, mut tapped, mut last_roots) = (HashSet::new(), HashSet::new(), Instant::now());
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let (mut audio, msg) = {
@@ -548,8 +551,14 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         s.connected = dev.is_some();
         drop(s);
         if (changed || meters) && shown { wake(); }
+        // Mode jeu : regardé toutes les 2 secondes, seulement fenêtre ouverte
+        if shown && last_game.elapsed() > Duration::from_secs(2) {
+            last_game = Instant::now();
+            let mut s = shared.lock().unwrap();
+            if s.p.game_mode && crate::tray::game_over_window() { s.hide = true; drop(s); wake(); }
+        }
         // Fenêtre ouverte ou son en cours : on attend. Ensuite, 3 secondes après, puis toutes les 30.
-        if shown || playing.iter().any(|&p| p) || !audio.taps.is_empty() {
+        if shown || playing.iter().any(|&p| p) {
             next_trim = Instant::now() + Duration::from_secs(3);
         } else if Instant::now() >= next_trim {
             trim_memory();

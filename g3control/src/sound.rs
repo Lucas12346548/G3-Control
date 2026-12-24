@@ -9,12 +9,12 @@ pub struct Pad { pub name: String, pub file: Option<PathBuf>, pub volume: f32, p
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
-pub struct Profile { pub pads: [Pad; 4], pub output: String, pub input: String, pub mic_volume: f32, pub mic_on: bool, pub assign: [Vec<String>; 4], pub brightness: u8, pub ring: u8, pub color: u8, pub monitor: bool, pub noise: u8, pub live: u8, pub personal: u8, pub chat: u8, pub muted: u8, pub unmuted: u8, pub keys_white: bool, pub keys: [u8; 4], pub mutes: [bool; 4], pub quit_on_close: bool, pub to_mic: [bool; 4], pub monitor_dev: String, pub monitor_on: bool, pub board_volume: f32, pub board_mute: bool, pub mute_light: bool, pub reduce_motion: bool, pub discord_auto: bool, pub wired: bool, pub auto_done: bool, pub paths: std::collections::BTreeMap<String, String> }
+pub struct Profile { pub pads: [Pad; 4], pub output: String, pub input: String, pub mic_volume: f32, pub mic_on: bool, pub assign: [Vec<String>; 4], pub brightness: u8, pub ring: u8, pub color: u8, pub monitor: bool, pub noise: u8, pub live: u8, pub personal: u8, pub chat: u8, pub muted: u8, pub unmuted: u8, pub keys_white: bool, pub keys: [u8; 4], pub mutes: [bool; 4], pub quit_on_close: bool, pub to_mic: [bool; 4], pub theme: u8, pub welcome: bool, pub game_mode: bool, pub monitor_dev: String, pub monitor_on: bool, pub board_volume: f32, pub board_mute: bool, pub mute_light: bool, pub reduce_motion: bool, pub discord_auto: bool, pub wired: bool, pub auto_done: bool, pub paths: std::collections::BTreeMap<String, String> }
 
 impl Default for Profile {
     fn default() -> Self {
         let pads = std::array::from_fn(|i| Pad { name: format!("Pad {}", i + 1), file: None, volume: 0.8, color: PAD_UNSET });
-        Self { pads, output: String::new(), input: String::new(), mic_volume: 1.0, mic_on: false, assign: Default::default(), brightness: 40, ring: 2, color: 0, monitor: false, noise: 0, live: 1, personal: 7, chat: 2, muted: 6, unmuted: 7, keys_white: false, keys: [1, 2, 3, 4], mutes: [false; 4], quit_on_close: false, to_mic: [false; 4], monitor_dev: String::new(), monitor_on: true, board_volume: 1.0, board_mute: false, mute_light: true, reduce_motion: false, discord_auto: true, wired: false, auto_done: false, paths: Default::default() }
+        Self { pads, output: String::new(), input: String::new(), mic_volume: 1.0, mic_on: false, assign: Default::default(), brightness: 40, ring: 2, color: 0, monitor: false, noise: 0, live: 1, personal: 7, chat: 2, muted: 6, unmuted: 7, keys_white: false, keys: [1, 2, 3, 4], mutes: [false; 4], quit_on_close: false, to_mic: [false; 4], theme: 0, welcome: false, game_mode: true, monitor_dev: String::new(), monitor_on: true, board_volume: 1.0, board_mute: false, mute_light: true, reduce_motion: false, discord_auto: true, wired: false, auto_done: false, paths: Default::default() }
     }
 }
 

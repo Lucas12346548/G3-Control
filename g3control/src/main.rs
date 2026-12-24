@@ -2,6 +2,7 @@
 mod auto;
 mod cable;
 mod capture;
+mod theme;
 mod engine;
 mod icons;
 mod render;
@@ -14,21 +15,23 @@ use engine::{Cmd, Shared};
 use sound::*;
 use std::{fs, sync::{atomic::{AtomicBool, Ordering}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use winit::dpi::LogicalSize;
+use winit::keyboard::{Key, NamedKey};
+use winit::platform::windows::WindowBuilderExtWindows;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{Event, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::{Icon, Theme, Window, WindowBuilder};
+use winit::window::{Icon, Theme, Window, WindowBuilder, WindowLevel};
 
 const ICON: &[u8] = include_bytes!("../icon.rgba");
 /// 60 images par seconde au maximum
 const FRAME: Duration = Duration::from_millis(16);
 
-pub enum Wake { Show, Hide, Changed }
+pub enum Wake { Show, Hide, Changed, Menu(f64, f64) }
 
 /// Tout ce qui n'existe que fenêtre ouverte. Détruit quand elle passe près de l'horloge.
 struct Gui {
@@ -42,6 +45,31 @@ struct Gui {
     shown: bool,
     /// Vrai quand le dessin est demandé par nous : seule la zone modifiée est alors recopiée
     ours: bool,
+    /// Menu près de l'horloge : point cliqué. None pour la fenêtre principale.
+    menu: Option<(i32, i32)>,
+}
+
+fn hwnd(window: &Window) -> Option<HWND> {
+    match window.window_handle().ok()?.as_raw() { RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)), _ => None }
+}
+/// Pose le menu contre le point cliqué, sans sortir de l'écran, avec des coins arrondis
+fn place_menu(window: &Window, at: (i32, i32), size: PhysicalSize<u32>) {
+    let (w, h) = (size.width as i32, size.height as i32);
+    unsafe {
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let monitor = MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let area = info.rcWork;
+            let x = (at.0 - w / 2).min(area.right - w - 8).max(area.left + 8);
+            let y = if at.1 > (area.top + area.bottom) / 2 { (at.1 - h).min(area.bottom - h - 8) } else { at.1.max(area.top + 8) };
+            window.set_outer_position(PhysicalPosition::new(x, y.max(area.top)));
+        }
+        if let Some(hwnd) = hwnd(window) {
+            let round = (24.0 * window.scale_factor()) as i32;
+            // Windows garde la région et la libère avec la fenêtre
+            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, round, round), true);
+        }
+    }
 }
 
 impl Gui {
@@ -54,15 +82,30 @@ impl Gui {
             .with_theme(Some(Theme::Dark))
             .with_visible(false)
             .build(target).ok()?;
+        view.outputs = names(false);
+        view.inputs = names(true);
+        Gui::with(window, view, None)
+    }
+    fn menu(target: &EventLoopWindowTarget<Wake>, view: &mut ui::View, at: (i32, i32)) -> Option<Gui> {
+        let window = WindowBuilder::new()
+            .with_title(tray::MENU_TITLE)
+            .with_inner_size(LogicalSize::new(ui::menu::WIDTH as f64, 420.0))
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_skip_taskbar(true)
+            .with_visible(false)
+            .build(target).ok()?;
+        Gui::with(window, view, Some(at))
+    }
+    fn with(window: Window, view: &mut ui::View, menu: Option<(i32, i32)>) -> Option<Gui> {
         let ctx = egui::Context::default();
         ui::setup(&ctx);
         let input = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), Some(1024));
         view.auto = tray::autostart();
-        view.outputs = names(false);
-        view.inputs = names(true);
         let assets = ui::Assets::new(&ctx, ICON, view.page);
         let now = Instant::now();
-        Some(Gui { window, ctx, input, renderer: Default::default(), assets, next: Some(now), last: now - FRAME, shown: false, ours: false })
+        Some(Gui { window, ctx, input, renderer: Default::default(), assets, next: Some(now), last: now - FRAME, shown: false, ours: false, menu })
     }
     fn schedule(&mut self, delay: Duration) {
         let at = (Instant::now() + delay).max(self.last + FRAME);
@@ -74,10 +117,12 @@ impl Gui {
         self.last = Instant::now();
         let raw = self.input.take_egui_input(&self.window);
         let mut cmds = Vec::new();
+        let mut height = 0.0;
+        let is_menu = self.menu.is_some();
         let mut out = {
             let mut s = shared.lock().unwrap();
             let assets = &mut self.assets;
-            self.ctx.run(raw, |ctx| ui::draw(ctx, &mut s, view, assets, &mut cmds))
+            self.ctx.run(raw, |ctx| if is_menu { height = ui::menu::draw(ctx, &mut s, view, assets, &mut cmds) } else { ui::draw(ctx, &mut s, view, assets, &mut cmds) })
         };
         for c in cmds { let _ = tx.send(c); }
         if let Some(url) = out.platform_output.open_url.take() {
@@ -86,12 +131,24 @@ impl Gui {
         self.input.handle_platform_output(&self.window, out.platform_output);
         self.renderer.set_textures(&out.textures_delta);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
-        let changed = self.renderer.paint(&prims, out.pixels_per_point, size.width as usize, size.height as usize, ui::BG);
+        let background = if is_menu { theme::th().card } else { theme::th().bg };
+        let changed = self.renderer.paint(&prims, out.pixels_per_point, size.width as usize, size.height as usize, background);
         self.renderer.free_textures(&out.textures_delta);
+        // Le menu prend la hauteur de son contenu avant d'être montré
+        if let Some(at) = self.menu {
+            let wanted = PhysicalSize::new((ui::menu::WIDTH * out.pixels_per_point).round() as u32, (height * out.pixels_per_point).round() as u32);
+            if wanted.height.abs_diff(size.height) > 1 || wanted.width.abs_diff(size.width) > 1 {
+                let _ = self.window.request_inner_size(wanted);
+                place_menu(&self.window, at, wanted);
+                self.schedule(Duration::ZERO);
+                return;
+            }
+            if !self.shown { place_menu(&self.window, at, size); }
+        }
         // Demande de Windows (fenêtre découverte) : toute l'image. Sinon, la zone modifiée.
         let all = [0, 0, size.width as usize, size.height as usize];
         let ours = std::mem::take(&mut self.ours);
-        if !self.shown { self.shown = true; self.window.set_visible(true); self.present(all); }
+        if !self.shown { self.shown = true; self.window.set_visible(true); if is_menu { self.window.focus_window(); } self.present(all); }
         else if !ours { self.present(all); }
         else { for area in changed { self.present(area); } }
         if let Some(v) = out.viewport_output.get(&egui::ViewportId::ROOT) {
@@ -174,6 +231,14 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
     }
 }
 
+/// Ouvre la fenêtre principale, ou la remet devant
+fn show(gui: &mut Option<Gui>, target: &EventLoopWindowTarget<Wake>, view: &mut ui::View, shared: &Mutex<Shared>, tx: &Sender<Cmd>) {
+    match gui {
+        None => { *gui = Gui::new(target, view); if let Some(g) = gui { g.draw(shared, view, tx); } }
+        Some(g) => { g.window.set_visible(true); g.window.set_minimized(false); g.window.focus_window(); g.schedule(Duration::ZERO); }
+    }
+}
+
 fn main() {
     // Question posée par l'installateur : le câble est-il déjà là ? Code 0 pour oui.
     if std::env::args().any(|a| a == "--has-cable") {
@@ -192,7 +257,9 @@ fn main() {
     let background = std::env::args().any(|a| a == "--background");
     let Some(event) = tray::single_instance(!background) else { return };
     let path = data_dir().join("profile.json");
+    let first = !path.exists();
     let mut p = read_profile(&path).unwrap_or_else(|_| { if path.exists() { let _ = fs::copy(&path, path.with_extension("bak")); } Profile::default() });
+    if first { p.welcome = true; }
     // Le son part vers le câble virtuel ; l'ancienne sortie (le casque) devient le retour
     use_cable(&mut p, &names(false));
     if p.monitor_dev.is_empty() {
@@ -205,7 +272,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
     let (s2, p2) = (shared.clone(), proxy.clone());
     std::thread::spawn(move || engine::run(s2, rx, move || { let _ = p2.send_event(Wake::Changed); }));
-    tray::spawn(event, shared.clone(), tx.clone(), proxy.clone(), ICON);
+    tray::spawn(event, proxy.clone(), ICON);
     let p3 = Mutex::new(proxy.clone());
     update::start(move || { let _ = p3.lock().unwrap().send_event(Wake::Changed); });
     let mut view = ui::View::default();
@@ -213,14 +280,39 @@ fn main() {
     let mut gui = if background { None } else { Gui::new(&event_loop, &mut view) };
     // Une fenêtre cachée ne reçoit pas de demande de dessin : la première image est faite ici
     if let Some(g) = &mut gui { g.draw(&shared, &mut view, &tx); }
+    let mut popup: Option<Gui> = None;
     let _ = event_loop.run(move |event, target| {
         match event {
-            Event::UserEvent(Wake::Show) => match &mut gui {
-                None => { gui = Gui::new(target, &mut view); if let Some(g) = &mut gui { g.draw(&shared, &mut view, &tx); } }
-                Some(g) => { g.window.set_visible(true); g.window.set_minimized(false); g.window.focus_window(); g.schedule(Duration::ZERO); }
-            },
+            Event::UserEvent(Wake::Show) => { popup = None; show(&mut gui, target, &mut view, &shared, &tx); }
             Event::UserEvent(Wake::Hide) => gui = None,
-            Event::UserEvent(Wake::Changed) => if let Some(g) = &mut gui { g.schedule(Duration::ZERO) },
+            Event::UserEvent(Wake::Menu(x, y)) => {
+                view.window = gui.is_some();
+                popup = if popup.is_some() { None } else { Gui::menu(target, &mut view, (x as i32, y as i32)) };
+                // Une fenêtre cachée ne reçoit pas de demande de dessin : les premières images sont faites ici
+                if let Some(m) = &mut popup { m.draw(&shared, &mut view, &tx); m.draw(&shared, &mut view, &tx); }
+            }
+            Event::UserEvent(Wake::Changed) => {
+                // Mode jeu : un jeu en plein écran est passé devant
+                if std::mem::take(&mut shared.lock().unwrap().hide) { gui = None; }
+                for g in gui.iter_mut().chain(popup.iter_mut()) { g.schedule(Duration::ZERO); }
+            }
+            Event::WindowEvent { window_id, event } if popup.as_ref().map_or(false, |m| m.window.id() == window_id) => {
+                let Some(m) = popup.as_mut() else { return };
+                match event {
+                    WindowEvent::CloseRequested | WindowEvent::Focused(false) => popup = None,
+                    WindowEvent::KeyboardInput { event: ref key, .. } if key.logical_key == Key::Named(NamedKey::Escape) => popup = None,
+                    WindowEvent::RedrawRequested => {
+                        m.draw(&shared, &mut view, &tx);
+                        match view.action.take() {
+                            Some(ui::Action::Open(page)) => { popup = None; view.page = page; show(&mut gui, target, &mut view, &shared, &tx); }
+                            Some(ui::Action::Hide) => { popup = None; gui = None; }
+                            Some(ui::Action::Quit) => { popup = None; let _ = tx.send(Cmd::Quit); }
+                            None => {}
+                        }
+                    }
+                    event => if m.input.on_window_event(&m.window, &event).repaint { m.schedule(Duration::ZERO); },
+                }
+            }
             Event::WindowEvent { window_id, event } => {
                 let Some(g) = gui.as_mut().filter(|g| g.window.id() == window_id) else { return };
                 match event {
@@ -241,11 +333,12 @@ fn main() {
             _ => {}
         }
         let mut flow = ControlFlow::Wait;
-        if let Some(g) = &mut gui {
+        for g in gui.iter_mut().chain(popup.iter_mut()) {
             // Rien n'est programmé tant que la fenêtre est réduite
             if g.window.is_minimized() == Some(true) { g.next = None; }
             if let Some(at) = g.next {
-                if at <= Instant::now() { g.next = None; g.ours = true; g.window.request_redraw(); } else { flow = ControlFlow::WaitUntil(at); }
+                if at <= Instant::now() { g.next = None; g.ours = true; g.window.request_redraw(); }
+                else if !matches!(flow, ControlFlow::WaitUntil(t) if t <= at) { flow = ControlFlow::WaitUntil(at); }
             }
         }
         target.set_control_flow(flow);

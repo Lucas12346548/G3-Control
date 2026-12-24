@@ -2,21 +2,18 @@
 use crate::update;
 use crate::engine::{self, Cmd, Shared};
 use crate::sound::*;
+use crate::theme::{self, th};
 use crate::{icons, tray};
 use egui::epaint::{PathShape, TextShape};
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, Response, Rounding, Sense, Shape, Stroke, TextureHandle, Ui, Vec2};
 use std::{collections::HashMap, f32::consts::{PI, TAU}};
 
-pub const BG: Color32 = Color32::from_rgb(11, 12, 15);
-const SIDE: Color32 = Color32::from_rgb(16, 18, 23);
-const CARD: Color32 = Color32::from_rgb(22, 25, 32);
-const LINE: Color32 = Color32::from_rgb(37, 41, 52);
-const BTN: Color32 = Color32::from_rgb(36, 40, 51);
-const ACCENT: Color32 = Color32::from_rgb(46, 150, 255);
-const ACCENT_BG: Color32 = Color32::from_rgb(14, 42, 84);
-const TEXT: Color32 = Color32::from_rgb(232, 235, 242);
-const DIM: Color32 = Color32::from_rgb(140, 147, 164);
-const OFF: Color32 = Color32::from_rgb(72, 77, 90);
+pub mod menu;
+mod welcome;
+
+/// Ce que le menu près de l'horloge demande à la boucle principale
+pub enum Action { Open(usize), Hide, Quit }
+
 const RED: Color32 = Color32::from_rgb(208, 48, 68);
 const PALETTE: [(&str, u32); 8] = [("Orange", 0xFFA959), ("Jaune", 0xFFDD00), ("Vert", 0x00F87C), ("Bleu", 0x0077FF),
     ("Violet", 0x7B5EFF), ("Rose", 0xFF2EE7), ("Rouge", 0xFF3062), ("Cyan", 0x01FFF7)];
@@ -37,6 +34,12 @@ pub struct View {
     pub outputs: Vec<String>,
     pub inputs: Vec<String>,
     pub dialog: Option<Dialog>,
+    /// Étape de la présentation de bienvenue
+    step: usize,
+    /// Menu près de l'horloge : partie « Lumières » dépliée, et fenêtre principale ouverte
+    lights: bool,
+    pub window: bool,
+    pub action: Option<Action>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -52,12 +55,13 @@ pub struct Assets {
     page: usize,
     page_time: f64,
     picker: Option<usize>,
+    theme: Option<u8>,
 }
 
 impl Assets {
     pub fn new(ctx: &egui::Context, logo: &[u8], page: usize) -> Self {
         let logo = ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([64, 64], logo), egui::TextureOptions::LINEAR);
-        Self { logo, icons: HashMap::new(), glide: [Glide { from: -1.0, to: -1.0, start: 0.0 }; 4], meter: [0.0; 4], meter_time: 0.0, page, page_time: -1.0, picker: None }
+        Self { logo, icons: HashMap::new(), glide: [Glide { from: -1.0, to: -1.0, start: 0.0 }; 4], meter: [0.0; 4], meter_time: 0.0, page, page_time: -1.0, picker: None, theme: None }
     }
     fn icon(&mut self, ctx: &egui::Context, path: &str) -> Option<TextureHandle> {
         self.icons.entry(path.to_string()).or_insert_with(|| {
@@ -73,19 +77,24 @@ pub fn setup(ctx: &egui::Context) {
     fonts.font_data.insert("ubuntu".into(), egui::FontData::from_static(include_bytes!("../assets/Ubuntu-Light.ttf")));
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] { fonts.families.insert(family, vec!["ubuntu".into()]); }
     ctx.set_fonts(fonts);
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = BG;
-    v.window_fill = CARD;
-    v.window_stroke = Stroke::new(1.0_f32, LINE);
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = ACCENT_BG;
-    v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
-    v.hyperlink_color = ACCENT;
+    apply(ctx);
+}
+/// Les couleurs du thème pour les éléments dessinés par egui (listes, champs, fenêtres)
+pub fn apply(ctx: &egui::Context) {
+    let mut v = if th().light { egui::Visuals::light() } else { egui::Visuals::dark() };
+    v.panel_fill = th().bg;
+    v.window_fill = th().card;
+    v.window_stroke = Stroke::new(1.0_f32, th().line);
+    v.override_text_color = Some(th().text);
+    v.selection.bg_fill = th().accent_bg;
+    v.selection.stroke = Stroke::new(1.0_f32, th().accent);
+    v.hyperlink_color = th().accent;
+    v.extreme_bg_color = th().bg;
     v.window_shadow = egui::epaint::Shadow::NONE;
     v.popup_shadow = egui::epaint::Shadow::NONE;
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] { w.rounding = 8.0.into(); }
-    v.widgets.inactive.weak_bg_fill = BTN;
-    v.widgets.inactive.bg_fill = BTN;
+    v.widgets.inactive.weak_bg_fill = th().btn;
+    v.widgets.inactive.bg_fill = th().btn;
     ctx.set_visuals(v);
 }
 
@@ -97,7 +106,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 // ---------------------------------------------------------------- icônes dessinées
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Link, Home, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones }
+pub enum Icon { Link, Home, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Window, Game }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color32) {
     let at = |x: f32, y: f32| pos2(c.x + x * s, c.y + y * s);
@@ -153,6 +162,33 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color3
             p.add(Shape::line(vec![at(-0.26, -0.1), at(-0.26, 0.18), at(-0.38, 0.28), at(0.38, 0.28), at(0.26, 0.18), at(0.26, -0.1)], w));
             p.circle_filled(at(0.0, 0.41), 0.07 * s, color);
         }
+        Icon::Bulb => {
+            arc(0.0, -0.1, 0.27, PI * 0.75, PI * 2.25);
+            p.line_segment([at(-0.19, 0.09), at(-0.11, 0.24)], w); p.line_segment([at(0.19, 0.09), at(0.11, 0.24)], w);
+            p.line_segment([at(-0.13, 0.28), at(0.13, 0.28)], w); p.line_segment([at(-0.09, 0.42), at(0.09, 0.42)], w);
+        }
+        Icon::Power => {
+            arc(0.0, 0.04, 0.36, -PI * 0.3, PI * 1.3);
+            p.line_segment([at(0.0, -0.46), at(0.0, -0.04)], w);
+        }
+        Icon::Refresh => {
+            arc(0.0, 0.0, 0.34, PI * 0.15, PI * 1.75);
+            p.add(Shape::line(vec![at(0.38, -0.42), at(0.3, -0.16), at(0.04, -0.24)], w));
+        }
+        Icon::Download => {
+            p.line_segment([at(0.0, -0.42), at(0.0, 0.14)], w);
+            p.add(Shape::line(vec![at(-0.22, -0.08), at(0.0, 0.16), at(0.22, -0.08)], w));
+            p.add(Shape::line(vec![at(-0.4, 0.2), at(-0.4, 0.4), at(0.4, 0.4), at(0.4, 0.2)], w));
+        }
+        Icon::Window => {
+            p.rect_stroke(rect(-0.44, -0.34, 0.44, 0.34), 2.0, w);
+            p.line_segment([at(-0.44, -0.14), at(0.44, -0.14)], w);
+        }
+        Icon::Game => {
+            p.rect_stroke(rect(-0.46, -0.22, 0.46, 0.28), 0.2 * s, w);
+            p.line_segment([at(-0.3, 0.02), at(-0.1, 0.02)], w); p.line_segment([at(-0.2, -0.08), at(-0.2, 0.12)], w);
+            p.circle_filled(at(0.16, 0.08), 0.06 * s, color); p.circle_filled(at(0.3, -0.04), 0.06 * s, color);
+        }
         Icon::Headphones => {
             arc(0.0, 0.02, 0.38, PI, TAU);
             p.rect_filled(rect(-0.45, 0.0, -0.24, 0.36), 2.0, color);
@@ -192,7 +228,7 @@ fn pad_title(pad: &Pad, i: usize) -> String {
     }
     pad.name.clone()
 }
-fn text_width(ui: &Ui, text: &str, size: f32) -> f32 { ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(size), TEXT).size().x }
+fn text_width(ui: &Ui, text: &str, size: f32) -> f32 { ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(size), th().text).size().x }
 
 /// Bouton dont la couleur change en douceur au survol et au clic
 fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, text: &str, color: Color32) -> Response {
@@ -204,7 +240,7 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, te
     // La couleur de base change aussi en douceur (Mute, sélection)
     let base: [f32; 3] = std::array::from_fn(|i| ctx.animate_value_with_time(id.with(i), fill[i] as f32, time));
     let base = Color32::from_rgb(base[0] as u8, base[1] as u8, base[2] as u8);
-    let shade = lerp(lerp(base, Color32::WHITE, 0.11 * hover), Color32::BLACK, 0.22 * down);
+    let shade = lerp(lerp(base, th().text, 0.1 * hover), Color32::BLACK, 0.16 * down);
     ui.painter().rect_filled(rect, 9.0, shade);
     let icon_size = 17.0_f32.min(rect.height() * 0.6);
     let room = rect.width() - 10.0;
@@ -224,7 +260,7 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, te
 fn flow_button(ui: &mut Ui, text: &str, tip: &str) -> bool {
     let (rect, place) = ui.allocate_exact_size(vec2(text_width(ui, text, 13.0) + 26.0, 30.0), Sense::hover());
     // Identifiant stable : avec la position, chaque cran de défilement gardait un état de plus en mémoire
-    button(ui, rect, place.id.with("btn"), BTN, None, text, TEXT).on_hover_text(tip).clicked()
+    button(ui, rect, place.id.with("btn"), th().btn, None, text, th().text).on_hover_text(tip).clicked()
 }
 /// Choix exclusif : la case choisie est pleine
 fn segmented(ui: &mut Ui, rect: Rect, id: &str, choices: &[(&str, &str)], selected: usize) -> Option<usize> {
@@ -233,7 +269,7 @@ fn segmented(ui: &mut Ui, rect: Rect, id: &str, choices: &[(&str, &str)], select
     for (i, (text, tip)) in choices.iter().enumerate() {
         let r = Rect::from_min_size(pos2(rect.left() + i as f32 * w, rect.top()), vec2(w, rect.height())).shrink2(vec2(2.0, 0.0));
         let on = i == selected;
-        let (fill, color) = if on { (ACCENT, BG) } else { (BTN, DIM) };
+        let (fill, color) = if on { (th().accent, th().on_accent) } else { (th().btn, th().dim) };
         if button(ui, r, Id::new((id, i)), fill, None, text, color).on_hover_text(*tip).clicked() { picked = Some(i); }
     }
     picked
@@ -241,7 +277,7 @@ fn segmented(ui: &mut Ui, rect: Rect, id: &str, choices: &[(&str, &str)], select
 fn switch_shape(ui: &Ui, rect: Rect, id: Id, on: bool) {
     let t = ui.ctx().animate_bool_with_time(id, on, ui.ctx().style().animation_time);
     let p = ui.painter();
-    p.rect_filled(rect, rect.height() / 2.0, lerp(OFF, ACCENT, t));
+    p.rect_filled(rect, rect.height() / 2.0, lerp(th().off, th().accent, t));
     let r = rect.height() / 2.0 - 3.0;
     p.circle_filled(pos2(rect.left() + 3.0 + r + (rect.width() - 6.0 - 2.0 * r) * t, rect.center().y), r, Color32::WHITE);
 }
@@ -252,7 +288,7 @@ fn switch(ui: &mut Ui, value: &mut bool, text: &str, tip: &str) -> bool {
     let resp = resp.on_hover_text(tip);
     if resp.clicked() { *value = !*value; }
     switch_shape(ui, Rect::from_min_size(pos2(rect.left(), rect.center().y - 10.0), vec2(36.0, 20.0)), resp.id, *value);
-    label(ui.painter(), pos2(rect.left() + 46.0, rect.center().y), Align2::LEFT_CENTER, text, 14.0, TEXT, w);
+    label(ui.painter(), pos2(rect.left() + 46.0, rect.center().y), Align2::LEFT_CENTER, text, 14.0, th().text, w);
     resp.clicked()
 }
 /// Curseur de volume affiché en pourcentage
@@ -260,7 +296,7 @@ fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
     egui::Slider::new(value, 0.0..=max).custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
         .custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0))
 }
-fn card() -> egui::Frame { egui::Frame::none().fill(CARD).rounding(14.0).stroke(Stroke::new(1.0_f32, LINE)).inner_margin(14.0) }
+fn card() -> egui::Frame { egui::Frame::none().fill(th().card).rounding(14.0).stroke(Stroke::new(1.0_f32, th().line)).inner_margin(14.0) }
 
 // ---------------------------------------------------------------- page d'accueil
 
@@ -277,15 +313,15 @@ fn special(name: &str) -> Option<Icon> {
 /// Icône de l'application ; à défaut, son initiale
 fn app_icon(ui: &mut Ui, assets: &mut Assets, rect: Rect, name: &str, path: Option<&String>) {
     if let Some(icon) = special(name) {
-        ui.painter().circle_filled(rect.center(), rect.width() / 2.0, ACCENT_BG);
-        return draw_icon(ui.painter(), icon, rect.center(), rect.width() * 0.6, ACCENT);
+        ui.painter().circle_filled(rect.center(), rect.width() / 2.0, th().accent_bg);
+        return draw_icon(ui.painter(), icon, rect.center(), rect.width() * 0.6, th().accent);
     }
     if let Some(t) = path.and_then(|p| assets.icon(ui.ctx(), p)) {
         ui.painter().image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     } else {
-        ui.painter().circle_filled(rect.center(), rect.width() / 2.0, ACCENT_BG);
+        ui.painter().circle_filled(rect.center(), rect.width() / 2.0, th().accent_bg);
         let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-        label(ui.painter(), rect.center(), Align2::CENTER_CENTER, &letter, rect.width() * 0.5, TEXT, rect.width());
+        label(ui.painter(), rect.center(), Align2::CENTER_CENTER, &letter, rect.width() * 0.5, th().text, rect.width());
     }
 }
 
@@ -300,43 +336,43 @@ fn fader(ui: &mut Ui, rect: Rect, id: Id, shown: f32, meter: f32, enabled: bool)
     let shown = picked.map_or(shown, |v| v as f32);
     let p = ui.painter();
     let bar = |cx: f32, w: f32, from: f32, to: f32| Rect::from_min_max(pos2(cx - w / 2.0, y(to)), pos2(cx + w / 2.0, y(from)));
-    p.rect_filled(bar(x, 8.0, 0.0, 1.0), 4.0, BG);
-    p.rect_filled(bar(x, 8.0, 0.0, shown / 100.0), 4.0, if enabled { ACCENT } else { OFF });
-    p.rect_filled(bar(x + 27.0, 5.0, 0.0, 1.0), 2.0, BG);
-    if enabled && meter > 0.005 { p.rect_filled(bar(x + 27.0, 5.0, 0.0, meter), 2.0, if meter > 0.9 { RED } else { ACCENT }); }
+    p.rect_filled(bar(x, 8.0, 0.0, 1.0), 4.0, th().bg);
+    p.rect_filled(bar(x, 8.0, 0.0, shown / 100.0), 4.0, if enabled { th().accent } else { th().off });
+    p.rect_filled(bar(x + 27.0, 5.0, 0.0, 1.0), 2.0, th().bg);
+    if enabled && meter > 0.005 { p.rect_filled(bar(x + 27.0, 5.0, 0.0, meter), 2.0, if meter > 0.9 { RED } else { th().accent }); }
     let knob = Rect::from_center_size(pos2(x, y(shown / 100.0)), vec2(36.0, 17.0));
-    let fill = if enabled { lerp(Color32::from_rgb(214, 218, 228), Color32::WHITE, hover) } else { Color32::from_rgb(96, 101, 114) };
+    let fill = if enabled { lerp(th().knob, th().text, hover) } else { th().off };
     p.rect_filled(knob, 5.0, fill);
-    p.hline(knob.x_range().shrink(8.0), knob.center().y, Stroke::new(2.0_f32, BG));
+    p.hline(knob.x_range().shrink(8.0), knob.center().y, Stroke::new(2.0_f32, th().bg));
     (picked, resp)
 }
 
 fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>, motion: bool) {
     let p = ui.painter();
-    p.rect(r, 14.0, CARD, Stroke::new(1.0_f32, LINE));
+    p.rect(r, 14.0, th().card, Stroke::new(1.0_f32, th().line));
     let inner = r.shrink(10.0);
     let cx = inner.center().x;
     let apps = s.p.assign[i].clone();
     let empty = apps.is_empty();
-    label(ui.painter(), pos2(cx, inner.top()), Align2::CENTER_TOP, &format!("Piste {}", i + 1), 13.0, DIM, inner.width());
+    label(ui.painter(), pos2(cx, inner.top()), Align2::CENTER_TOP, &format!("Piste {}", i + 1), 13.0, th().dim, inner.width());
     let head = Rect::from_min_size(pos2(inner.left(), inner.top() + 22.0), vec2(inner.width(), 68.0));
     if empty {
-        let resp = button(ui, head, Id::new(("add", i)), ACCENT_BG, None, "", ACCENT).on_hover_text(format!("Choisir les applications de la piste {}", i + 1));
-        draw_icon(ui.painter(), Icon::Plus, pos2(cx, head.top() + 22.0), 22.0, ACCENT);
-        label(ui.painter(), pos2(cx, head.bottom() - 18.0), Align2::CENTER_CENTER, "Ajouter une appli", 12.5, TEXT, head.width() - 6.0);
+        let resp = button(ui, head, Id::new(("add", i)), th().accent_bg, None, "", th().accent).on_hover_text(format!("Choisir les applications de la piste {}", i + 1));
+        draw_icon(ui.painter(), Icon::Plus, pos2(cx, head.top() + 22.0), 22.0, th().accent);
+        label(ui.painter(), pos2(cx, head.bottom() - 18.0), Align2::CENTER_CENTER, "Ajouter une appli", 12.5, th().text, head.width() - 6.0);
         if resp.clicked() { assets.picker = Some(i); }
     } else {
         let resp = ui.interact(head, Id::new(("head", i)), Sense::click());
         let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), ui.ctx().style().animation_time);
-        ui.painter().rect_filled(head, 10.0, lerp(CARD, BTN, hover));
+        ui.painter().rect_filled(head, 10.0, lerp(th().card, th().btn, hover));
         let icon = Rect::from_center_size(pos2(cx, head.top() + 24.0), Vec2::splat(40.0));
         app_icon(ui, assets, icon, &apps[0], s.paths.get(&apps[0]).or(s.p.paths.get(&apps[0])));
         if apps.len() > 1 {
             let c = icon.right_bottom() + vec2(4.0, -6.0);
-            ui.painter().circle_filled(c, 9.0, BTN);
-            label(ui.painter(), c, Align2::CENTER_CENTER, &format!("+{}", apps.len() - 1), 11.0, TEXT, 18.0);
+            ui.painter().circle_filled(c, 9.0, th().btn);
+            label(ui.painter(), c, Align2::CENTER_CENTER, &format!("+{}", apps.len() - 1), 11.0, th().text, 18.0);
         }
-        label(ui.painter(), pos2(cx, head.bottom() - 11.0), Align2::CENTER_CENTER, &short_name(&apps[0]), 13.0, TEXT, head.width() - 4.0);
+        label(ui.painter(), pos2(cx, head.bottom() - 11.0), Align2::CENTER_CENTER, &short_name(&apps[0]), 13.0, th().text, head.width() - 4.0);
         if resp.on_hover_text(format!("{}\nClique pour changer", apps.join(", "))).clicked() { assets.picker = Some(i); }
     }
 
@@ -351,7 +387,7 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
             else if apps.iter().any(|a| a.to_lowercase().contains("discord")) { "Envoyer le son de cette piste dans ton micro. Attention : avec Discord, tes amis vont s'entendre.".into() }
             else if apps.iter().any(|a| a == engine::MASTER) { "Envoyer tout le son du PC dans ton micro, sauf Discord".into() }
             else { format!("Envoyer le son de la piste {} dans ton micro", i + 1) };
-        if button(ui, r, Id::new(("tomic", i)), if on { ACCENT } else { BTN }, Some(Icon::Link), "", if on { Color32::WHITE } else { TEXT }).on_hover_text(tip).clicked() { cmds.push(Cmd::ToMic(i)); }
+        if button(ui, r, Id::new(("tomic", i)), if on { th().accent } else { th().btn }, Some(Icon::Link), "", if on { th().on_accent } else { th().text }).on_hover_text(tip).clicked() { cmds.push(Cmd::ToMic(i)); }
     }
     let value_y = mute_rect.top() - 18.0;
     let fader_rect = Rect::from_min_max(pos2(inner.left(), head.bottom() + 6.0), pos2(inner.right(), value_y - 16.0));
@@ -375,17 +411,17 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
         if v != s.level[i] { s.level[i] = v; cmds.push(Cmd::Level(i, v)); }
         assets.glide[i] = Glide { from: v as f32, to: v as f32, start: now };
     }
-    label(ui.painter(), pos2(cx, value_y), Align2::CENTER_CENTER, &format!("{} %", s.level[i]), 21.0, if empty { OFF } else { TEXT }, inner.width());
+    label(ui.painter(), pos2(cx, value_y), Align2::CENTER_CENTER, &format!("{} %", s.level[i]), 21.0, if empty { th().off } else { th().text }, inner.width());
 
     let muted = s.p.mutes[i];
     if empty {
-        ui.painter().rect_filled(mute_rect, 9.0, Color32::from_rgb(28, 31, 39));
-        draw_icon(ui.painter(), if muted { Icon::MicOff } else { Icon::Mic }, mute_rect.center(), 17.0, OFF);
+        ui.painter().rect_filled(mute_rect, 9.0, lerp(th().card, th().btn, 0.45));
+        draw_icon(ui.painter(), if muted { Icon::MicOff } else { Icon::Mic }, mute_rect.center(), 17.0, th().off);
     } else {
-        let (fill, icon, text) = if muted { (RED, Icon::MicOff, "Muet") } else { (BTN, Icon::Mic, "Mute") };
+        let (fill, icon, text) = if muted { (RED, Icon::MicOff, "Muet") } else { (th().btn, Icon::Mic, "Mute") };
         let what = if apps.iter().all(|a| is_mic(a)) { "le micro" } else { "le son" };
         let tip = if muted { format!("Réactiver {what} de la piste {}", i + 1) } else { format!("Couper {what} de la piste {}", i + 1) };
-        if button(ui, mute_rect, Id::new(("mute", i)), fill, Some(icon), text, TEXT).on_hover_text(tip).clicked() { cmds.push(Cmd::Mute(i)); }
+        if button(ui, mute_rect, Id::new(("mute", i)), fill, Some(icon), text, th().text).on_hover_text(tip).clicked() { cmds.push(Cmd::Mute(i)); }
     }
 }
 
@@ -420,28 +456,28 @@ fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, cmds: &mut V
     let down = ui.ctx().animate_bool_with_time(id.with("d"), resp.is_pointer_button_down_on(), time);
     let [a, b, c] = pad.color;
     let color = Color32::from_rgb(a, b, c);
-    let fill = if empty { CARD } else { lerp(CARD, color, 0.3) };
+    let fill = if empty { th().card } else { lerp(th().card, color, 0.3) };
     let fill = lerp(lerp(fill, Color32::WHITE, 0.08 * hover), Color32::BLACK, 0.2 * down);
     let body = r.shrink(2.0);
-    ui.painter().rect(body, 13.0, fill, Stroke::new(1.5_f32, if empty { LINE } else { lerp(color, Color32::WHITE, 0.2 * hover) }));
+    ui.painter().rect(body, 13.0, fill, Stroke::new(1.5_f32, if empty { th().line } else { lerp(color, Color32::WHITE, 0.2 * hover) }));
     let badge = pos2(body.left() + 15.0, body.top() + 15.0);
-    ui.painter().circle_filled(badge, 9.5, BG);
-    label(ui.painter(), badge, Align2::CENTER_CENTER, &(i + 1).to_string(), 12.0, ACCENT, 18.0);
+    ui.painter().circle_filled(badge, 9.5, th().bg);
+    label(ui.painter(), badge, Align2::CENTER_CENTER, &(i + 1).to_string(), 12.0, th().accent, 18.0);
     let center = body.center() + vec2(0.0, if body.height() < 80.0 { 4.0 } else { 0.0 });
     if empty {
-        draw_icon(ui.painter(), Icon::Plus, center - vec2(0.0, 10.0), 18.0, DIM);
-        label(ui.painter(), center + vec2(0.0, 12.0), Align2::CENTER_CENTER, "Ajouter un son", 12.5, DIM, body.width() - 8.0);
+        draw_icon(ui.painter(), Icon::Plus, center - vec2(0.0, 10.0), 18.0, th().dim);
+        label(ui.painter(), center + vec2(0.0, 12.0), Align2::CENTER_CENTER, "Ajouter un son", 12.5, th().dim, body.width() - 8.0);
     } else {
-        label_two_lines(ui.painter(), center, &pad_title(pad, i), 15.0, TEXT, body.width() - 14.0);
+        label_two_lines(ui.painter(), center, &pad_title(pad, i), 15.0, th().text, body.width() - 14.0);
     }
     if s.playing[i] {
         let total = pad.file.as_ref().and_then(|f| s.durations.get(f)).copied();
         match (s.started[i], total) {
             (Some(start), Some(total)) if motion && total > 0.0 => {
-                progress_border(ui.painter(), body, 13.0, start.elapsed().as_secs_f32() / total, Stroke::new(3.0_f32, ACCENT));
+                progress_border(ui.painter(), body, 13.0, start.elapsed().as_secs_f32() / total, Stroke::new(3.0_f32, th().accent));
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             }
-            _ => { ui.painter().rect_stroke(body, 13.0, Stroke::new(3.0_f32, ACCENT)); }
+            _ => { ui.painter().rect_stroke(body, 13.0, Stroke::new(3.0_f32, th().accent)); }
         }
     }
     let tip = if empty { format!("Choisir le son du pad {}", i + 1) } else { format!("Jouer ou arrêter le son du pad {} ({})", i + 1, key_name(s.p.keys[i]).replacen('T', "t", 1).replacen('A', "a", 1)) };
@@ -462,10 +498,10 @@ fn home(ui: &mut Ui, area: Rect, s: &mut Shared, view: &mut View, assets: &mut A
     // Réduction du bruit
     let noise = Rect::from_min_size(pos2(x, area.top()), vec2(side, 76.0));
     let on = s.p.noise > 0;
-    ui.painter().rect(noise, 14.0, CARD, Stroke::new(1.0_f32, if on { ACCENT } else { LINE }));
-    label(ui.painter(), noise.min + vec2(14.0, 10.0), Align2::LEFT_TOP, "Réduction du bruit", 13.5, TEXT, side - 100.0);
+    ui.painter().rect(noise, 14.0, th().card, Stroke::new(1.0_f32, if on { th().accent } else { th().line }));
+    label(ui.painter(), noise.min + vec2(14.0, 10.0), Align2::LEFT_TOP, "Réduction du bruit", 13.5, th().text, side - 100.0);
     let state = if on { format!("Niveau {}", s.p.noise.min(2)) } else { "Désactivée".into() };
-    label(ui.painter(), pos2(noise.right() - 14.0, noise.top() + 10.0), Align2::RIGHT_TOP, &state, 13.0, if on { ACCENT } else { DIM }, 80.0);
+    label(ui.painter(), pos2(noise.right() - 14.0, noise.top() + 10.0), Align2::RIGHT_TOP, &state, 13.0, if on { th().accent } else { th().dim }, 80.0);
     let seg = Rect::from_min_max(noise.min + vec2(10.0, 36.0), noise.max - vec2(10.0, 10.0));
     let choices = [("Arrêt", "Couper la réduction du bruit"), ("Niveau 1", "Réduction du bruit légère"), ("Niveau 2", "Réduction du bruit forte")];
     if let Some(v) = segmented(ui, seg, "noise", &choices, s.p.noise.min(2) as usize) {
@@ -476,10 +512,10 @@ fn home(ui: &mut Ui, area: Rect, s: &mut Shared, view: &mut View, assets: &mut A
     let mon = Rect::from_min_size(pos2(x, noise.bottom() + gap), vec2(side, 54.0));
     let resp = ui.interact(mon, Id::new("monitor"), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), ui.ctx().style().animation_time);
-    ui.painter().rect(mon, 14.0, lerp(CARD, BTN, hover), Stroke::new(1.0_f32, if s.p.monitor { ACCENT } else { LINE }));
-    draw_icon(ui.painter(), Icon::Headphones, pos2(mon.left() + 27.0, mon.center().y), 22.0, if s.p.monitor { ACCENT } else { DIM });
-    label(ui.painter(), pos2(mon.left() + 48.0, mon.center().y - 9.0), Align2::LEFT_CENTER, "Monitoring", 13.5, TEXT, side - 110.0);
-    label(ui.painter(), pos2(mon.left() + 48.0, mon.center().y + 9.0), Align2::LEFT_CENTER, if s.p.monitor { "Activé" } else { "Désactivé" }, 12.5, if s.p.monitor { ACCENT } else { DIM }, side - 110.0);
+    ui.painter().rect(mon, 14.0, lerp(th().card, th().btn, hover), Stroke::new(1.0_f32, if s.p.monitor { th().accent } else { th().line }));
+    draw_icon(ui.painter(), Icon::Headphones, pos2(mon.left() + 27.0, mon.center().y), 22.0, if s.p.monitor { th().accent } else { th().dim });
+    label(ui.painter(), pos2(mon.left() + 48.0, mon.center().y - 9.0), Align2::LEFT_CENTER, "Monitoring", 13.5, th().text, side - 110.0);
+    label(ui.painter(), pos2(mon.left() + 48.0, mon.center().y + 9.0), Align2::LEFT_CENTER, if s.p.monitor { "Activé" } else { "Désactivé" }, 12.5, if s.p.monitor { th().accent } else { th().dim }, side - 110.0);
     switch_shape(ui, Rect::from_min_size(pos2(mon.right() - 54.0, mon.center().y - 11.0), vec2(40.0, 22.0)), Id::new("mon-sw"), s.p.monitor);
     if resp.on_hover_text("Entendre ton micro directement dans le casque de la G3").clicked() { s.p.monitor = !s.p.monitor; cmds.push(Cmd::Device); }
 
@@ -497,13 +533,13 @@ fn choice(ui: &mut Ui, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>,
     let mine = s.p.assign[i].contains(&a);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), ui.ctx().style().animation_time);
-    ui.painter().rect_filled(r, 8.0, lerp(if mine { ACCENT_BG } else { CARD }, BTN, hover));
+    ui.painter().rect_filled(r, 8.0, lerp(if mine { th().accent_bg } else { th().card }, th().btn, hover));
     let path = s.paths.get(&a).or(s.p.paths.get(&a));
     app_icon(ui, assets, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(26.0)), &a, path);
     let other = (0..4).find(|&t| t != i && s.p.assign[t].contains(&a));
     let name = short_name(&a);
     let text = match other { Some(t) => format!("{name} (piste {})", t + 1), None => name };
-    label(ui.painter(), pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, &text, 14.0, TEXT, r.width() - 92.0);
+    label(ui.painter(), pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, &text, 14.0, th().text, r.width() - 92.0);
     switch_shape(ui, Rect::from_min_size(pos2(r.right() - 44.0, r.center().y - 9.0), vec2(34.0, 18.0)), Id::new(("app", &a)), mine);
     let tip = if mine { "Retirer de cette piste" } else { "Mettre sur cette piste" };
     if resp.on_hover_text(format!("{}\n{tip}", a.strip_prefix(engine::MIC_PREFIX).unwrap_or(&a))).clicked() {
@@ -527,7 +563,7 @@ fn picker(ctx: &egui::Context, s: &mut Shared, assets: &mut Assets, cmds: &mut V
             if apps.is_empty() { ui.label("Lance d'abord ton application."); }
             for a in apps { choice(ui, s, assets, cmds, i, a); }
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("Micros").color(DIM));
+            ui.label(egui::RichText::new("Micros").color(th().dim));
             for a in mics { choice(ui, s, assets, cmds, i, a); }
         });
         // Discord ne reçoit que le micro réglé dans Soundboard : on le dit s'il est différent
@@ -552,15 +588,15 @@ const WARN: Color32 = Color32::from_rgb(240, 130, 95);
 fn section(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
     card().inner_margin(14.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(egui::RichText::new(title).size(16.0).color(TEXT));
+        ui.label(egui::RichText::new(title).size(16.0).color(th().text));
         ui.add_space(6.0);
         content(ui);
     });
 }
-fn small(ui: &mut Ui, text: &str) { ui.label(egui::RichText::new(text).size(12.5).color(DIM)); }
+fn small(ui: &mut Ui, text: &str) { ui.label(egui::RichText::new(text).size(12.5).color(th().dim)); }
 fn divider(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, LINE));
+    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, th().line));
 }
 /// Ligne de réglage : nom et explication à gauche, interrupteur à droite. Toute la ligne se clique.
 fn setting(ui: &mut Ui, value: &mut bool, title: &str, detail: &str, tip: &str) -> bool {
@@ -568,10 +604,10 @@ fn setting(ui: &mut Ui, value: &mut bool, title: &str, detail: &str, tip: &str) 
     let resp = resp.on_hover_text(tip);
     if resp.clicked() { *value = !*value; }
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), ui.ctx().style().animation_time);
-    ui.painter().rect_filled(r.expand2(vec2(8.0, 1.0)), 9.0, lerp(CARD, BTN, 0.7 * hover));
+    ui.painter().rect_filled(r.expand2(vec2(8.0, 1.0)), 9.0, lerp(th().card, th().btn, 0.7 * hover));
     let room = r.width() - 50.0;
-    label(ui.painter(), pos2(r.left(), r.center().y - 9.0), Align2::LEFT_CENTER, title, 14.0, TEXT, room);
-    label(ui.painter(), pos2(r.left(), r.center().y + 10.0), Align2::LEFT_CENTER, detail, 12.0, DIM, room);
+    label(ui.painter(), pos2(r.left(), r.center().y - 9.0), Align2::LEFT_CENTER, title, 14.0, th().text, room);
+    label(ui.painter(), pos2(r.left(), r.center().y + 10.0), Align2::LEFT_CENTER, detail, 12.0, th().dim, room);
     switch_shape(ui, Rect::from_min_size(pos2(r.right() - 38.0, r.center().y - 10.0), vec2(38.0, 20.0)), resp.id, *value);
     resp.clicked()
 }
@@ -581,7 +617,7 @@ fn toggle(ui: &mut Ui, value: &mut bool, title: &str, tip: &str) -> bool {
     let resp = resp.on_hover_text(tip);
     if resp.clicked() { *value = !*value; }
     switch_shape(ui, Rect::from_min_size(pos2(r.left(), r.center().y - 10.0), vec2(38.0, 20.0)), resp.id, *value);
-    label(ui.painter(), pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, title, 13.0, if *value || resp.hovered() { TEXT } else { DIM }, r.width() - 46.0);
+    label(ui.painter(), pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, title, 13.0, if *value || resp.hovered() { th().text } else { th().dim }, r.width() - 46.0);
     resp.clicked()
 }
 /// Curseur rempli jusqu'à sa valeur ; la valeur à droite peut aussi se taper
@@ -589,8 +625,8 @@ fn bar(ui: &mut Ui, slider: egui::Slider<'_>, width: f32) -> Response {
     ui.scope(|ui| {
         ui.spacing_mut().slider_width = (width - 58.0).max(50.0);
         let v = ui.visuals_mut();
-        v.selection.bg_fill = ACCENT;
-        v.widgets.inactive.fg_stroke = Stroke::new(2.0_f32, Color32::from_rgb(214, 218, 228));
+        v.selection.bg_fill = th().accent;
+        v.widgets.inactive.fg_stroke = Stroke::new(2.0_f32, th().knob);
         ui.add(slider.trailing_fill(true))
     }).inner
 }
@@ -618,13 +654,13 @@ fn discord_state(ui: &mut Ui, s: &Shared, view: &mut View) {
     } else if !is_virtual(&p.output) {
         (WARN, "Cette destination n'est pas un câble virtuel. Discord ne recevra rien.")
     } else if p.wired {
-        (ACCENT, "Tout est prêt. Dans Discord, laisse le micro sur Par défaut et coupe la suppression du bruit.")
+        (th().accent, "Tout est prêt. Dans Discord, laisse le micro sur Par défaut et coupe la suppression du bruit.")
     } else if p.discord_auto && !view.auto {
         (WARN, "Coche Démarrer avec Windows dans Paramètres pour le réglage automatique.")
     } else {
-        (ACCENT, "Dans Discord, choisis CABLE Output comme périphérique d'entrée.")
+        (th().accent, "Dans Discord, choisis CABLE Output comme périphérique d'entrée.")
     };
-    egui::Frame::none().fill(lerp(CARD, color, 0.09)).rounding(10.0).stroke(Stroke::new(1.0_f32, lerp(CARD, color, 0.45))).inner_margin(egui::Margin::symmetric(14.0, 9.0)).show(ui, |ui| {
+    egui::Frame::none().fill(lerp(th().card, color, 0.09)).rounding(10.0).stroke(Stroke::new(1.0_f32, lerp(th().card, color, 0.45))).inner_margin(egui::Margin::symmetric(14.0, 9.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
@@ -651,7 +687,7 @@ fn pad_card(ui: &mut Ui, i: usize, s: &mut Shared, view: &mut View, cmds: &mut V
         ui.add(name).on_hover_text("Nom affiché sur le pad");
         ui.horizontal(|ui| {
             let (r, resp) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
-            draw_icon(ui.painter(), Icon::Speaker, r.center(), 16.0, DIM);
+            draw_icon(ui.painter(), Icon::Speaker, r.center(), 16.0, th().dim);
             resp.on_hover_text("Volume de ce pad");
             if bar(ui, percent(&mut s.p.pads[i].volume, 1.0), w - 22.0).on_hover_text("Volume de ce pad").changed() { cmds.push(Cmd::Volumes); }
         });
@@ -667,13 +703,13 @@ fn pad_card(ui: &mut Ui, i: usize, s: &mut Shared, view: &mut View, cmds: &mut V
         ui.horizontal(|ui| {
             let half = vec2((w - 6.0) / 2.0, 30.0);
             let (r, _) = ui.allocate_exact_size(half, Sense::hover());
-            if button(ui, r, Id::new(("import", i)), BTN, None, "Importer", TEXT).on_hover_text("Choisir un fichier WAV, MP3, OGG ou FLAC").clicked() { view.dialog = Some(Dialog::Sound(i)); }
+            if button(ui, r, Id::new(("import", i)), th().btn, None, "Importer", th().text).on_hover_text("Choisir un fichier WAV, MP3, OGG ou FLAC").clicked() { view.dialog = Some(Dialog::Sound(i)); }
             let (r, _) = ui.allocate_exact_size(half, Sense::hover());
-            if button(ui, r, Id::new(("remove", i)), BTN, None, "Retirer", TEXT).on_hover_text("Retirer le son de ce pad").clicked() { if s.playing[i] { cmds.push(Cmd::Play(i)); } s.p.pads[i].file = None; }
+            if button(ui, r, Id::new(("remove", i)), th().btn, None, "Retirer", th().text).on_hover_text("Retirer le son de ce pad").clicked() { if s.playing[i] { cmds.push(Cmd::Play(i)); } s.p.pads[i].file = None; }
         });
         let file = s.p.pads[i].file.as_ref().and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).unwrap_or("Aucun fichier".into());
         let (r, resp) = ui.allocate_exact_size(vec2(w, 15.0), Sense::hover());
-        label(ui.painter(), r.center(), Align2::CENTER_CENTER, &file, 11.5, DIM, w);
+        label(ui.painter(), r.center(), Align2::CENTER_CENTER, &file, 11.5, th().dim, w);
         resp.on_hover_text(file);
     });
 }
@@ -723,7 +759,7 @@ fn pad_color(ui: &mut Ui, i: usize, color: &mut [u8; 3]) -> bool {
     let mut changed = false;
     let popup = Id::new(("padcolor", i));
     let (r, resp) = ui.allocate_exact_size(vec2(36.0, 24.0), Sense::click());
-    ui.painter().rect(r, 7.0, Color32::from_rgb(color[0], color[1], color[2]), Stroke::new(1.0_f32, if resp.hovered() { Color32::WHITE } else { LINE }));
+    ui.painter().rect(r, 7.0, Color32::from_rgb(color[0], color[1], color[2]), Stroke::new(1.0_f32, if resp.hovered() { th().text } else { th().line }));
     // Pas de bulle d'aide quand le menu est ouvert : elle le cacherait
     let resp = if ui.memory(|m| m.is_popup_open(popup)) { resp } else { resp.on_hover_text("Couleur du pad à l'écran et sur la table") };
     if resp.clicked() { ui.memory_mut(|m| m.toggle_popup(popup)); }
@@ -734,7 +770,7 @@ fn pad_color(ui: &mut Ui, i: usize, color: &mut [u8; 3]) -> bool {
             ui.horizontal(|ui| for &(name, rgb) in row {
                 let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
                 ui.painter().circle_filled(r.center(), if resp.hovered() { 12.0 } else { 10.0 }, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                if *color == rgb { ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(2.0_f32, Color32::WHITE)); }
+                if *color == rgb { ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(2.0_f32, th().text)); }
                 if resp.on_hover_text(name).clicked() { *color = rgb; changed = true; ui.memory_mut(|m| m.close_popup()); }
             });
         }
@@ -749,14 +785,14 @@ fn swatches(ui: &mut Ui, text: &str, value: &mut u8, allowed: &[u8], white7: boo
     let mut changed = false;
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(130.0, 30.0), Sense::hover());
-        label(ui.painter(), r.left_center(), Align2::LEFT_CENTER, text, 14.0, TEXT, r.width());
+        label(ui.painter(), r.left_center(), Align2::LEFT_CENTER, text, 14.0, th().text, r.width());
         for &i in allowed {
             let (name, hex) = if white7 && i == 7 { ("Blanc", 0xFFFFFF) } else { PALETTE[i as usize] };
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
             let color = Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
             let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), ui.ctx().style().animation_time);
             ui.painter().circle_filled(r.center(), 10.0 + 2.0 * hover, color);
-            if *value == i { ui.painter().circle_stroke(r.center(), 14.0, Stroke::new(2.0_f32, Color32::WHITE)); }
+            if *value == i { ui.painter().circle_stroke(r.center(), 14.0, Stroke::new(2.0_f32, th().text)); }
             if resp.on_hover_text(format!("{text} : {name}")).clicked() { *value = i; changed = true; }
         }
     });
@@ -805,11 +841,27 @@ fn settings(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
         section(&mut c[0], "Démarrage et fenêtre", |ui| {
             if setting(ui, &mut view.auto, "Démarrer avec Windows", "Sans fenêtre, à l'ouverture de session", "Lance G3 Control à l'ouverture de session") { tray::set_autostart(view.auto); }
             setting(ui, &mut s.p.reduce_motion, "Réduire les animations", "Sans glissements ni fondus", "Supprime les glissements, fondus et pulsations");
+            setting(ui, &mut s.p.game_mode, "Mode jeu", "Un jeu en plein écran ferme la fenêtre", "La fenêtre de G3 se ferme quand un jeu passe en plein écran, et la mémoire est rendue à Windows");
             divider(ui);
             ui.label("Quand je clique sur la croix");
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
             let choices = [("Réduire près de l'horloge", "Le programme continue sans fenêtre"), ("Fermer complètement", "Le programme s'arrête")];
             if let Some(v) = segmented(ui, r.expand2(vec2(2.0, 0.0)), "close", &choices, s.p.quit_on_close as usize) { s.p.quit_on_close = v == 1; }
+        });
+        c[0].add_space(6.0);
+        section(&mut c[0], "Apparence", |ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+            let w = r.width() / theme::THEMES.len() as f32;
+            for (i, theme) in theme::THEMES.iter().enumerate() {
+                let c = pos2(r.left() + (i as f32 + 0.5) * w, r.center().y);
+                let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(30.0)), Id::new(("set-theme", i)), Sense::click());
+                ui.painter().circle_filled(c, if resp.hovered() { 12.0 } else { 11.0 }, theme.bg);
+                ui.painter().circle_filled(c, 5.5, theme.accent);
+                ui.painter().circle_stroke(c, 12.5, Stroke::new(if s.p.theme as usize == i { 2.0_f32 } else { 1.0 }, if s.p.theme as usize == i { th().text } else { th().line }));
+                if resp.on_hover_text(format!("Thème {}", theme.name)).clicked() { s.p.theme = i as u8; }
+            }
+            ui.add_space(4.0);
+            if flow_button(ui, "Revoir la présentation", "Affiche à nouveau la visite du logiciel") { s.p.welcome = true; view.step = 0; }
         });
         c[0].add_space(6.0);
         section(&mut c[0], "Table MAONO G3", |ui| {
@@ -823,7 +875,7 @@ fn settings(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
                     cmds.push(Cmd::Diag(0));
                 },
                 Some(step) => {
-                    ui.colored_label(ACCENT, format!("Étape {} sur 6 : coche les voyants rouges sur la table.", step + 1));
+                    ui.colored_label(th().accent, format!("Étape {} sur 6 : coche les voyants rouges sur la table.", step + 1));
                     ui.horizontal_wrapped(|ui| for i in 0..4 { ui.checkbox(&mut view.seen[i], format!("Voyant {}", i + 1)); });
                     if flow_button(ui, "Valider et continuer", "Enregistre la réponse dans le journal") {
                         cmds.push(Cmd::DiagSeen(step, view.seen));
@@ -882,16 +934,16 @@ fn sidebar(ui: &mut Ui, s: &Shared, view: &mut View, assets: &Assets, compact: b
     let r = ui.max_rect();
     ui.painter().image(assets.logo.id(), Rect::from_min_size(pos2(if compact { r.center().x - 17.0 } else { r.left() + 12.0 }, r.top() + 14.0), Vec2::splat(34.0)),
         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    if !compact { label(ui.painter(), pos2(r.left() + 56.0, r.top() + 31.0), Align2::LEFT_CENTER, "G3 Control", 17.0, TEXT, r.width() - 58.0); }
+    if !compact { label(ui.painter(), pos2(r.left() + 56.0, r.top() + 31.0), Align2::LEFT_CENTER, "G3 Control", 17.0, th().text, r.width() - 58.0); }
     for (i, (name, icon)) in PAGES.iter().enumerate() {
         let item = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + 66.0 + i as f32 * 42.0), vec2(r.width() - 16.0, 36.0));
         let on = view.page == i;
-        let fill = if on { ACCENT_BG } else { SIDE };
-        let resp = button(ui, item, Id::new(("nav", i)), fill, None, "", TEXT);
-        let color = if on { ACCENT } else { DIM };
+        let fill = if on { th().accent_bg } else { th().side };
+        let resp = button(ui, item, Id::new(("nav", i)), fill, None, "", th().text);
+        let color = if on { th().accent } else { th().dim };
         let ix = if compact { item.center().x } else { item.left() + 19.0 };
         draw_icon(ui.painter(), *icon, pos2(ix, item.center().y), 19.0, color);
-        if !compact { label(ui.painter(), pos2(item.left() + 38.0, item.center().y), Align2::LEFT_CENTER, name, 14.0, if on { TEXT } else { DIM }, item.width() - 42.0); }
+        if !compact { label(ui.painter(), pos2(item.left() + 38.0, item.center().y), Align2::LEFT_CENTER, name, 14.0, if on { th().text } else { th().dim }, item.width() - 42.0); }
         if resp.on_hover_text(format!("Page {name}")).clicked() { view.page = i; }
     }
     // Voyant de connexion : il pulse pendant la recherche, puis reste fixe
@@ -900,18 +952,26 @@ fn sidebar(ui: &mut Ui, s: &Shared, view: &mut View, assets: &Assets, compact: b
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
         0.3 + 0.7 * (ui.input(|x| x.time) as f32 * 3.0).sin().abs()
     };
-    let dot = if s.connected { ACCENT } else { Color32::from_rgb(245, 160, 70) };
-    ui.painter().circle_filled(c, 5.0, lerp(SIDE, dot, alpha));
+    let dot = if s.connected { th().accent } else { Color32::from_rgb(245, 160, 70) };
+    ui.painter().circle_filled(c, 5.0, lerp(th().side, dot, alpha));
     let text = if s.connected { "G3 connectée" } else { "Recherche de la G3" };
-    if !compact { label(ui.painter(), c + vec2(14.0, 0.0), Align2::LEFT_CENTER, text, 13.0, DIM, r.width() - 40.0); }
+    if !compact { label(ui.painter(), c + vec2(14.0, 0.0), Align2::LEFT_CENTER, text, 13.0, th().dim, r.width() - 40.0); }
     ui.interact(Rect::from_center_size(c, Vec2::splat(20.0)), Id::new("g3dot"), Sense::hover())
         .on_hover_text(if s.connected { "La MAONO G3 est connectée" } else { "Branche la MAONO G3 en USB" });
 }
 
+/// Thème et durée des animations, pour la fenêtre comme pour le menu
+fn prepare(ctx: &egui::Context, s: &Shared, assets: &mut Assets) {
+    theme::set(s.p.theme);
+    if assets.theme != Some(s.p.theme) { assets.theme = Some(s.p.theme); apply(ctx); ctx.request_repaint(); }
+    let time = if s.p.reduce_motion { 0.0 } else { 0.12 };
+    if ctx.style().animation_time != time { let mut st = (*ctx.style()).clone(); st.animation_time = time; ctx.set_style(st); }
+}
+
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>) {
     let motion = !s.p.reduce_motion;
-    let time = if motion { 0.12 } else { 0.0 };
-    if ctx.style().animation_time != time { let mut st = (*ctx.style()).clone(); st.animation_time = time; ctx.set_style(st); }
+    prepare(ctx, s, assets);
+    if s.p.welcome { return welcome::draw(ctx, s, view, assets); }
     for i in 0..4 {
         let Some(&k) = (s.p.keys[i] as usize).checked_sub(1).and_then(|n| FKEYS.get(n)) else { continue };
         // Garder la touche enfoncée ne doit pas relancer puis couper le son en boucle
@@ -930,11 +990,11 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
 
     let compact = ctx.screen_rect().width() < 960.0;
     egui::SidePanel::left("nav").exact_width(if compact { 56.0 } else { 160.0 }).resizable(false)
-        .frame(egui::Frame::none().fill(SIDE)).show(ctx, |ui| sidebar(ui, s, view, assets, compact, motion));
-    egui::TopBottomPanel::bottom("status").exact_height(38.0).frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
+        .frame(egui::Frame::none().fill(th().side)).show(ctx, |ui| sidebar(ui, s, view, assets, compact, motion));
+    egui::TopBottomPanel::bottom("status").exact_height(38.0).frame(egui::Frame::none().fill(th().bg)).show(ctx, |ui| {
         let r = ui.max_rect().shrink2(vec2(12.0, 5.0));
         let stop = Rect::from_min_size(r.min, vec2(78.0, r.height()));
-        if button(ui, stop, Id::new("stop"), BTN, Some(Icon::Stop), "Stop", TEXT).on_hover_text("Arrêter tous les sons").clicked() { cmds.push(Cmd::Stop); }
+        if button(ui, stop, Id::new("stop"), th().btn, Some(Icon::Stop), "Stop", th().text).on_hover_text("Arrêter tous les sons").clicked() { cmds.push(Cmd::Stop); }
         let playing: Vec<_> = (0..4).filter(|&i| s.playing[i]).map(|i| pad_title(&s.p.pads[i], i)).collect();
         let text = if playing.is_empty() { s.msg.clone() } else { format!("Lecture : {}", playing.join(", ")) };
         // À droite, seulement quand une nouvelle version existe
@@ -943,12 +1003,12 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         let mut room = r.right() - stop.right() - 14.0;
         if let Some(news) = news {
             let b = Rect::from_min_size(pos2(r.right() - 190.0, r.top()), vec2(190.0, r.height()));
-            if button(ui, b, Id::new("maj"), ACCENT_BG, None, &news, ACCENT).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
+            if button(ui, b, Id::new("maj"), th().accent_bg, None, &news, th().accent).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
             room -= 200.0;
         }
-        label(ui.painter(), pos2(stop.right() + 12.0, r.center().y), Align2::LEFT_CENTER, &text, 13.0, DIM, room);
+        label(ui.painter(), pos2(stop.right() + 12.0, r.center().y), Align2::LEFT_CENTER, &text, 13.0, th().dim, room);
     });
-    egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::none().fill(th().bg)).show(ctx, |ui| {
         let area = ui.max_rect();
         if assets.page != view.page { assets.page = view.page; assets.page_time = now; assets.picker = None; }
         if view.page == 0 {
@@ -964,7 +1024,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         // Fondu de 150 ms au changement de page
         let t = ((now - assets.page_time) / 0.15) as f32;
         if motion && t < 1.0 {
-            ui.painter().rect_filled(area, Rounding::ZERO, Color32::from_rgba_unmultiplied(BG.r(), BG.g(), BG.b(), (255.0 * (1.0 - t.max(0.0))) as u8));
+            ui.painter().rect_filled(area, Rounding::ZERO, Color32::from_rgba_unmultiplied(th().bg.r(), th().bg.g(), th().bg.b(), (255.0 * (1.0 - t.max(0.0))) as u8));
             ui.ctx().request_repaint();
         }
     });

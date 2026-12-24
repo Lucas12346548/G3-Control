@@ -1,0 +1,45 @@
+# Vérifie sur un vrai Windows le menu près de l'horloge, le mode jeu et la mémoire.
+name: Essai menu
+
+on:
+  push:
+    branches: [main]
+    paths: ['essais/menu.ps1', '.github/workflows/essai-menu.yml', 'g3control/src/tray.rs', 'g3control/src/ui/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+          sh g3control/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nouveau
+          path: g3control/target/x86_64-pc-windows-gnu/release/g3control.exe
+
+  essayer:
+    needs: compiler
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nouveau
+          path: nouveau
+      - name: Menu, mode jeu et mémoire
+        shell: pwsh
+        run: ./essais/menu.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images
+          path: '*.png'
