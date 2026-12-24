@@ -16,6 +16,14 @@ function Faire-Confiance($dossierPilote) {
     }
 }
 Start-Service audiosrv -ErrorAction SilentlyContinue
+# Windows Server refuse l'écoute d'une entrée tant que l'accès au micro n'est pas autorisé
+foreach ($racine in 'HKLM:', 'HKCU:') {
+    foreach ($sous in 'microphone', 'microphone\NonPackaged') {
+        $cle = "$racine\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$sous"
+        New-Item -Path $cle -Force | Out-Null
+        Set-ItemProperty -Path $cle -Name Value -Value Allow
+    }
+}
 
 # Première carte virtuelle : le câble, comme chez l'utilisateur
 curl.exe -sS -L --fail -o cable.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
