@@ -102,7 +102,7 @@ impl Gui {
         let ctx = egui::Context::default();
         ui::setup(&ctx);
         let input = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), Some(1024));
-        view.auto = tray::autostart();
+        view.auto = auto::autostart();
         let assets = ui::Assets::new(&ctx, ICON, view.page);
         let now = Instant::now();
         Some(Gui { window, ctx, input, renderer: Default::default(), assets, next: Some(now), last: now - FRAME, shown: false, ours: false, menu })
@@ -332,6 +332,7 @@ fn main() {
             }
             _ => {}
         }
+        tray::set_visible(popup.is_some() || gui.as_ref().map_or(false, |g| g.window.is_minimized() != Some(true)));
         let mut flow = ControlFlow::Wait;
         for g in gui.iter_mut().chain(popup.iter_mut()) {
             // Rien n'est programmé tant que la fenêtre est réduite

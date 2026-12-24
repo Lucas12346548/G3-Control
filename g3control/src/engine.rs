@@ -1,10 +1,11 @@
 //! Un seul fil : table G3 (HID), volumes Windows (WASAPI) et soundboard.
 //! Il continue à tourner quand la fenêtre est réduite.
-use std::{collections::HashSet, sync::atomic::{AtomicBool, Ordering::Relaxed}};
+use std::{collections::HashSet, sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}};
 use crate::sound::{data_dir, is_virtual, pad_color_index, write_profile, Audio, Profile};
 use hidapi::{HidApi, HidDevice};
 use std::{collections::{BTreeMap, HashMap}, path::PathBuf, sync::{mpsc::Receiver, Arc, Mutex}, thread, time::{Duration, Instant}};
-use windows::core::{Interface, PWSTR};
+use windows::core::{Interface, PCWSTR, PWSTR};
+use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::{*, Endpoints::*};
 use windows::Win32::System::{Com::*, Threading::*, ProcessStatus::*};
@@ -165,6 +166,30 @@ struct Watched { m: IAudioSessionManager2, watch: Option<IAudioSessionNotificati
 impl Drop for Watched {
     fn drop(&mut self) { if let Some(w) = &self.watch { unsafe { let _ = self.m.UnregisterSessionNotification(w); } } }
 }
+/// Windows prévient quand un périphérique apparaît, disparaît ou devient celui par défaut :
+/// la liste n'est plus relue toutes les 3 secondes pour le savoir.
+static DEVICES: AtomicU32 = AtomicU32::new(0);
+fn devices_changed() -> windows::core::Result<()> { DEVICES.fetch_add(1, Relaxed); Ok(()) }
+#[windows::core::implement(IMMNotificationClient)]
+struct Plugged;
+impl IMMNotificationClient_Impl for Plugged_Impl {
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> windows::core::Result<()> { devices_changed() }
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> windows::core::Result<()> { devices_changed() }
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> { devices_changed() }
+    fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> windows::core::Result<()> { devices_changed() }
+    // Les volumes passent par ici sans arrêt : ils ne changent rien à la liste
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> { Ok(()) }
+}
+/// À garder tant que le moteur tourne
+unsafe fn watch_devices() -> Option<(IMMDeviceEnumerator, IMMNotificationClient)> {
+    let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+    let client: IMMNotificationClient = Plugged.into();
+    e.RegisterEndpointNotificationCallback(&client).ok()?;
+    Some((e, client))
+}
+/// Change dès qu'on branche ou débranche. Sans avertissement de Windows, la liste est relue.
+fn device_state(watched: bool) -> String { if watched { DEVICES.load(Relaxed).to_string() } else { crate::auto::signature() } }
+
 /// Objets Windows gardés d'une recherche à l'autre. Les recréer toutes les 2 secondes
 /// faisait monter la mémoire du programme sans fin.
 #[derive(Default)]
@@ -205,10 +230,10 @@ unsafe fn managers() -> windows::core::Result<Vec<Watched>> {
     Ok(out)
 }
 /// Cibles pilotables, et noms à proposer dans le choix d'une piste
-unsafe fn scan(cache: &mut Cache, shown: bool, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>, Vec<String>) {
+unsafe fn scan(cache: &mut Cache, shown: bool, devices: String, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>, Vec<String>) {
     // Un périphérique gardé qui ne répond plus (pilote relancé) est repris tout de suite
     if cache.ends.iter().any(|(_, t)| t.get().is_none()) { cache.key.clear(); }
-    let key = format!("{}|{mic}|{wanted:?}", crate::auto::signature());
+    let key = format!("{devices}|{mic}|{wanted:?}");
     // Reconstruit quand un périphérique change, et de toute façon toutes les 10 minutes
     if cache.key != key || cache.built.map_or(true, |t| t.elapsed() > Duration::from_secs(600)) {
         let done = rebuild(cache, mic, wanted).is_ok();
@@ -254,7 +279,7 @@ unsafe fn scan(cache: &mut Cache, shown: bool, mic: &str, wanted: &[String], pid
 
 /// Mémoire privée résidente en octets : la colonne « Mémoire » du Gestionnaire des tâches
 unsafe fn private_bytes() -> Option<usize> {
-    let mut pages = vec![0usize; 1 << 15];
+    let mut pages = vec![0usize; 1 << 14];
     QueryWorkingSet(GetCurrentProcess(), pages.as_mut_ptr() as *mut _, (pages.len() * std::mem::size_of::<usize>()) as u32).ok()?;
     let count = pages[0].min(pages.len() - 1);
     // bit 8 : page partagée avec d'autres programmes
@@ -288,6 +313,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         let _ = std::fs::rename(data_dir().join("journal_hid.txt"), data_dir().join("journal_precedent.txt"));
     }
     let started = Instant::now();
+    let mut logged = None::<Instant>;
     let mut reports: Vec<([u8; 65], usize)> = Vec::with_capacity(32);
     let mut cmds: Vec<Cmd> = Vec::with_capacity(32);
     let mut sent_level: [Option<u8>; 4] = [None; 4];
@@ -298,10 +324,13 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     let mut seen_mute: [Option<bool>; 4] = [None; 4];
     let (mut last_cpu, mut last_measure) = (usage().0, Instant::now());
     let (mut saved, mut last_save, mut last_audio) = (None::<Profile>, Instant::now(), Instant::now());
-    let mut next_trim = Instant::now() + Duration::from_secs(5);
+    let (mut next_trim, mut trimmed) = (Instant::now() + Duration::from_secs(5), false);
     let mut last_game = Instant::now();
     let (mut heard_before, mut tapped, mut last_roots) = (HashSet::new(), HashSet::new(), Instant::now());
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    let watch = unsafe { watch_devices() };
+    let watched = watch.is_some();
+    let mut tried = u32::MAX;
     let (mut audio, msg) = {
         let mut s = shared.lock().unwrap();
         crate::auto::prepare(&mut s.p);
@@ -324,14 +353,17 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         let mut changed = false;
         let mut meters = false;
         let shown = crate::tray::visible();
-        if dev.is_none() && due(last_open, 1500) { dev = open(); last_open = Some(Instant::now());
+        // Table absente : on la recherche quand Windows annonce un nouveau périphérique, sinon toutes les 5 secondes.
+        // La recherche parcourt tous les appareils USB : la faire sans arrêt coûtait du processeur.
+        if dev.is_none() && due(last_open, if shown || DEVICES.load(Relaxed) != tried { 1500 } else { 5000 }) { tried = DEVICES.load(Relaxed); dev = open(); last_open = Some(Instant::now());
             if let Some(d) = &dev { let s = shared.lock().unwrap(); settings(d, &s.p);
                 sent_led = None; sent_level = [None; 4]; mute_leds(d, &s.p, &mut sent_led); } }
         let mut lost = false;
         reports.clear();
         match &dev {
             Some(d) => {
-                let mut wait = if shown { 20 } else { 50 };
+                // La lecture rend la main dès que la table parle : attendre plus longtemps ne la ralentit pas
+                let mut wait = if shown { 20 } else { 250 };
                 while reports.len() < 32 {
                     let mut buf = [0u8; 65];
                     match d.read_timeout(&mut buf, wait) {
@@ -341,7 +373,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                     }
                 }
             }
-            None => thread::sleep(Duration::from_millis(100)),
+            None => thread::sleep(Duration::from_millis(if shown { 100 } else { 300 })),
         }
         cmds.extend(rx.try_iter());
         for &(buf, n) in &reports {
@@ -457,7 +489,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             let (mic, wanted) = { let s = shared.lock().unwrap();
                 let wanted: Vec<String> = s.p.assign.iter().flatten().filter(|a| a.starts_with(MIC_PREFIX)).cloned().collect();
                 (s.p.input.clone(), wanted) };
-            let (found, names, fresh) = unsafe { scan(&mut cache, shown, &mic, &wanted, &mut pids, &mut paths) };
+            let (found, names, fresh) = unsafe { scan(&mut cache, shown, device_state(watched), &mic, &wanted, &mut pids, &mut paths) };
             targets = found;
             last_scan = Some(Instant::now());
             let mut s = shared.lock().unwrap();
@@ -479,7 +511,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             seen_mute[i] = Some(mute);
             if let Some(d) = &dev { if sent_level[i] != Some(level) && write(d, 0x202d + 3 * i as u16, level as u16) { sent_level[i] = Some(level); } }
         }
-        if last_sync.elapsed() > Duration::from_millis(if shown { 100 } else { 300 }) {
+        if last_sync.elapsed() > Duration::from_millis(if shown { 100 } else { 500 }) {
             last_sync = Instant::now();
             let mut s = shared.lock().unwrap();
             // Processus des pistes envoyées dans le micro ; « Volume principal » veut dire
@@ -526,7 +558,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             last_audio = Instant::now();
             // La liste complète des périphériques n'est relue que si quelque chose a changé :
             // la relire à chaque fois coûtait du CPU et de la mémoire
-            let devices = crate::auto::signature();
+            let devices = device_state(watched);
             let broken = audio.broken();
             let retry = shared.lock().unwrap().p.mic_on && audio.mic.is_none() && last_check.elapsed() > Duration::from_secs(60);
             if broken { audio = Audio::default(); }
@@ -557,14 +589,17 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             let mut s = shared.lock().unwrap();
             if s.p.game_mode && crate::tray::game_over_window() { s.hide = true; drop(s); wake(); }
         }
-        // Fenêtre ouverte ou son en cours : on attend. Ensuite, 3 secondes après, puis toutes les 30.
+        // Fenêtre ouverte ou son en cours : on attend. Ensuite la mémoire est rendue une fois, puis seulement
+        // si elle a regonflé : la rendre sans raison faisait relire des pages sur le disque.
         if shown || playing.iter().any(|&p| p) {
-            next_trim = Instant::now() + Duration::from_secs(3);
+            (next_trim, trimmed) = (Instant::now() + Duration::from_secs(3), false);
         } else if Instant::now() >= next_trim {
-            trim_memory();
+            if !trimmed || unsafe { private_bytes() }.map_or(true, |b| b > 1_800_000) { trim_memory(); trimmed = true; }
             next_trim = Instant::now() + Duration::from_secs(30);
         }
-        if last_measure.elapsed() > Duration::from_secs(10) {
+        // Les mesures ne sont affichées que dans la fenêtre. Fenêtre fermée : une ligne au journal toutes les 5 minutes.
+        let log_now = !shown && logged.map_or(started.elapsed() > Duration::from_secs(60), |t| t.elapsed() > Duration::from_secs(300));
+        if (shown && last_measure.elapsed() > Duration::from_secs(10)) || log_now {
             let (cpu_time, ram) = usage();
             let cores = thread::available_parallelism().map_or(1, |n| n.get()) as f32;
             let cpu = (cpu_time - last_cpu) / last_measure.elapsed().as_secs_f32() / cores * 100.0;
@@ -576,9 +611,10 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             let log = data_dir().join("mesures.txt");
             if std::fs::metadata(&log).map_or(false, |m| m.len() > 100_000) { let _ = std::fs::rename(&log, data_dir().join("mesures_precedent.txt")); }
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-                let state = if shown { "ouverte" } else if crate::tray::minimized() { "réduite" } else { "masquée" };
+                let state = if shown { "ouverte" } else { "fermée" };
                 let _ = writeln!(f, "après {} min | fenêtre {state} | CPU {cpu:.1} % | RAM privée {ram:.1} Mo", started.elapsed().as_secs() / 60);
             }
+            if log_now { logged = Some(Instant::now()); }
         }
     }
 }

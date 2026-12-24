@@ -223,6 +223,8 @@ impl Audio {
     pub fn release_if_idle(&mut self, p: &Profile) {
         // Un son terminé est libéré tout de suite
         for s in self.sinks.iter_mut().chain(self.echo.iter_mut()) { if s.as_ref().map_or(false, |s| s.empty()) { *s = None; } }
+        // Le retour au casque ne sert que pendant un son : ouvert sans arrêt, il occupait le processeur
+        if !self.busy() { self.mon = None; }
         if !p.mic_on && self.out.is_some() && !self.busy() && self.taps.is_empty() { *self = Audio::default(); }
     }
     /// Un son est en train de jouer
@@ -234,9 +236,6 @@ impl Audio {
         match OutputStream::try_from_device(&dev) {
             Ok(o) => a.out = Some(o),
             Err(e) => return (a, explain(e.to_string())),
-        }
-        if p.monitor_on && p.monitor_dev != p.output {
-            a.mon = device(&p.monitor_dev, false).and_then(|d| OutputStream::try_from_device(&d).ok());
         }
         let msg = if !p.mic_on { String::new() }
             else if is_virtual(&p.input) { "Choisis ton vrai micro, pas le câble (boucle audio)".into() }
@@ -307,6 +306,9 @@ impl Audio {
         };
         let (_, out) = self.out.as_ref().ok_or("Choisis la destination dans Soundboard")?;
         self.sinks[i] = Some(make(out)?);
+        if self.mon.is_none() && p.monitor_on && p.monitor_dev != p.output {
+            self.mon = device(&p.monitor_dev, false).and_then(|d| OutputStream::try_from_device(&d).ok());
+        }
         self.echo[i] = match &self.mon { Some((_, m)) => Some(make(m)?), None => None };
         Ok(())
     }

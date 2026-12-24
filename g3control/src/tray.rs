@@ -1,7 +1,7 @@
 //! Icône près de l'horloge, démarrage automatique, instance unique.
 use crate::Wake;
 use winit::event_loop::EventLoopProxy;
-use std::{sync::Mutex, os::windows::process::CommandExt, process::Command};
+use std::{sync::{atomic::{AtomicBool, Ordering}, Mutex}, os::windows::process::CommandExt, process::Command};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, RECT};
@@ -16,8 +16,11 @@ const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 fn find(title: &str) -> Option<HWND> { unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)).ok() } }
 fn window() -> Option<HWND> { find(TITLE) }
 fn open(h: Option<HWND>) -> bool { h.map_or(false, |h| unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }) }
-/// La fenêtre principale ou le menu est à l'écran
-pub fn visible() -> bool { open(window()) || open(find(MENU_TITLE)) }
+/// La fenêtre principale ou le menu est à l'écran. La boucle des fenêtres le note ici :
+/// le demander à Windows 40 fois par seconde coûtait du processeur.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+pub fn visible() -> bool { SHOWN.load(Ordering::Relaxed) }
+pub fn set_visible(on: bool) { SHOWN.store(on, Ordering::Relaxed); }
 /// Mode jeu : un programme en plein écran sans barre de titre est devant, sur l'écran de la fenêtre de G3
 pub fn game_over_window() -> bool {
     let main = window();
@@ -39,10 +42,8 @@ pub fn game_over_window() -> bool {
         r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && main.map_or(false, |h| MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == screen)
     }
 }
-pub fn minimized() -> bool { window().map_or(false, |h| unsafe { IsIconic(h).as_bool() }) }
 
 fn reg(args: &[&str]) -> bool { Command::new("reg").args(args).creation_flags(0x08000000).output().map_or(false, |o| o.status.success()) }
-pub fn autostart() -> bool { reg(&["query", RUN, "/v", "G3Control"]) }
 pub fn set_autostart(on: bool) {
     let exe = std::env::current_exe().map(|p| format!("\"{}\" --background", p.display())).unwrap_or_default();
     if on { reg(&["add", RUN, "/v", "G3Control", "/d", &exe, "/f"]); reg(&["delete", r"HKCU\Software\G3Control", "/v", "NoAutostart", "/f"]); }
