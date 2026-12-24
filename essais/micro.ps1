@@ -30,6 +30,16 @@ foreach ($carte in @(@('cable', 'VBCABLE_Driver_Pack46', 'VBCABLE_Setup_x64.exe'
 Restart-Service audiosrv -Force
 Start-Sleep 10
 
+# Windows ne nomme pas toujours ces cartes pareil d'une machine à l'autre : les noms sont relus
+$fins = Get-PnpDevice -Class AudioEndpoint -Status OK
+$rendus = @($fins | Where-Object InstanceId -match '\{0\.0\.0\.' | ForEach-Object FriendlyName)
+$entrees = @($fins | Where-Object InstanceId -match '\{0\.0\.1\.' | ForEach-Object FriendlyName)
+$cableIn = $rendus | Where-Object { $_ -match '\(VB-Audio Virtual Cable\)' -and $_ -notmatch '^CABLE In ' } | Select-Object -First 1
+$cableOut = $entrees | Where-Object { $_ -match '^CABLE Output' } | Select-Object -First 1
+$vm = $rendus | Where-Object { $_ -match '^(Speakers|Voicemeeter Input) \(VB-Audio Voicemeeter VAIO\)' } | Select-Object -First 1
+Write-Host "cartes : $cableIn | $cableOut | $vm"
+if (-not ($cableIn -and $cableOut -and $vm)) { $rendus + $entrees | ForEach-Object { Write-Host "  $_" }; throw 'cartes virtuelles introuvables' }
+
 $son = "$racine\nouveau\son.exe"
 $g3 = "$racine\nouveau\g3control.exe"
 $reglages = "$env:APPDATA\g3control"
@@ -40,21 +50,21 @@ function Lancer($volume, $arguments) {
     Remove-Item $reglages -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $reglages | Out-Null
     $profil = @{ welcome = $false; discord_auto = $false; auto_done = $true; mic_on = $true; monitor_on = $false; mic_volume = $volume
-        input = 'CABLE Output (VB-Audio Virtual Cable)'; output = 'Speakers (VB-Audio Voicemeeter VAIO)' } | ConvertTo-Json
+        input = $cableOut; output = $vm } | ConvertTo-Json
     [IO.File]::WriteAllText("$reglages\profile.json", $profil)
     if ($arguments) { Start-Process $g3 -ArgumentList $arguments | Out-Null } else { Start-Process $g3 | Out-Null }
     Start-Sleep 6
 }
 function Mesurer($volume) {
     Lancer $volume '--background'
-    $ecoute = Start-Process $son -ArgumentList 'boucle', '"Voicemeeter VAIO"', '34' -PassThru -NoNewWindow -RedirectStandardOutput ecoute.txt
-    $joue = Start-Process $son -ArgumentList 'jouer', '"Speakers (VB-Audio Virtual Cable)"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
+    $ecoute = Start-Process $son -ArgumentList 'boucle', "`"$vm`"", '34' -PassThru -NoNewWindow -RedirectStandardOutput ecoute.txt
+    $joue = Start-Process $son -ArgumentList 'jouer', "`"$cableIn`"" -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
     $joue.WaitForExit(); $ecoute.WaitForExit()
     Write-Host "fils de G3 : $((Get-Process g3control).Threads.Count)"
     Get-Content "$reglages\journal_hid.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "journal : $_" }
     Write-Host "profil : $(Get-Content "$reglages\profile.json" -Raw -Encoding UTF8)"
     # La source elle-même : le son joué doit ressortir du câble
-    $joue = Start-Process $son -ArgumentList 'jouer', '"Speakers (VB-Audio Virtual Cable)"' -PassThru -NoNewWindow -RedirectStandardOutput joue2.txt
+    $joue = Start-Process $son -ArgumentList 'jouer', "`"$cableIn`"" -PassThru -NoNewWindow -RedirectStandardOutput joue2.txt
     & $son ecouter 'CABLE Output' 6 | Select-String 'seconde +[3-5]' | ForEach-Object { Write-Host "cable : $_" }
     Stop-Process -Id $joue.Id -Force -ErrorAction SilentlyContinue
     $niveaux = @{}

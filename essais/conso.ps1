@@ -30,9 +30,19 @@ foreach ($carte in @(@('cable', 'VBCABLE_Driver_Pack46', 'VBCABLE_Setup_x64.exe'
 Restart-Service audiosrv -Force
 Start-Sleep 10
 
+# Windows ne nomme pas toujours ces cartes pareil d'une machine à l'autre : les noms sont relus
+$fins = Get-PnpDevice -Class AudioEndpoint -Status OK
+$rendus = @($fins | Where-Object InstanceId -match '\{0\.0\.0\.' | ForEach-Object FriendlyName)
+$entrees = @($fins | Where-Object InstanceId -match '\{0\.0\.1\.' | ForEach-Object FriendlyName)
+$cableIn = $rendus | Where-Object { $_ -match '\(VB-Audio Virtual Cable\)' -and $_ -notmatch '^CABLE In ' } | Select-Object -First 1
+$cableOut = $entrees | Where-Object { $_ -match '^CABLE Output' } | Select-Object -First 1
+$vm = $rendus | Where-Object { $_ -match '^(Speakers|Voicemeeter Input) \(VB-Audio Voicemeeter VAIO\)' } | Select-Object -First 1
+Write-Host "cartes : $cableIn | $cableOut | $vm"
+if (-not ($cableIn -and $cableOut -and $vm)) { $rendus + $entrees | ForEach-Object { Write-Host "  $_" }; throw 'cartes virtuelles introuvables' }
+
 $profil = @{ welcome = $false; discord_auto = $false; auto_done = $true; mic_on = $true; monitor_on = $true
-    input = 'CABLE Output (VB-Audio Virtual Cable)'; output = 'Speakers (VB-Audio Voicemeeter VAIO)'
-    monitor_dev = 'Speakers (VB-Audio Virtual Cable)'; assign = @(@('Discord'), @('Volume principal'), @('brave'), @('Micro Windows')) } | ConvertTo-Json -Depth 4
+    input = $cableOut; output = $vm
+    monitor_dev = $cableIn; assign = @(@('Discord'), @('Volume principal'), @('brave'), @('Micro Windows')) } | ConvertTo-Json -Depth 4
 
 function Mesurer($nom, $exe) {
     $reglages = "$env:APPDATA\g3control"
