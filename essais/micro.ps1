@@ -30,13 +30,13 @@ foreach ($carte in @(@('cable', 'VBCABLE_Driver_Pack46', 'VBCABLE_Setup_x64.exe'
 Restart-Service audiosrv -Force
 Start-Sleep 10
 
-# Windows ne nomme pas toujours ces cartes pareil d'une machine à l'autre : les noms sont relus
-$fins = Get-PnpDevice -Class AudioEndpoint -Status OK
-$rendus = @($fins | Where-Object InstanceId -match '\{0\.0\.0\.' | ForEach-Object FriendlyName)
-$entrees = @($fins | Where-Object InstanceId -match '\{0\.0\.1\.' | ForEach-Object FriendlyName)
+# Les noms des cartes changent d'une machine à l'autre : ils sont relus tels que Windows les donne aux programmes
+function Noms($arguments) { & "$racine\nouveau\son.exe" @arguments 2>$null | ForEach-Object { if ($_ -match ' : (.+)$') { $Matches[1].Trim() } } }
+$rendus = @(Noms 'jouer', 'aucune-carte')
+$entrees = @(Noms 'ecouter', 'aucune-carte', '1')
 $cableIn = $rendus | Where-Object { $_ -match '\(VB-Audio Virtual Cable\)' -and $_ -notmatch '^CABLE In ' } | Select-Object -First 1
-$cableOut = $entrees | Where-Object { $_ -match '^CABLE Output' } | Select-Object -First 1
-$vm = $rendus | Where-Object { $_ -match '^(Speakers|Voicemeeter Input) \(VB-Audio Voicemeeter VAIO\)' } | Select-Object -First 1
+$cableOut = $entrees | Where-Object { $_ -match '\(VB-Audio Virtual Cable\)' } | Select-Object -First 1
+$vm = @('^Voicemeeter Input ', '^Speakers \(VB-Audio Voicemeeter', 'Voicemeeter') | ForEach-Object { $m = $_; $rendus | Where-Object { $_ -match $m } } | Select-Object -First 1
 Write-Host "cartes : $cableIn | $cableOut | $vm"
 if (-not ($cableIn -and $cableOut -and $vm)) { $rendus + $entrees | ForEach-Object { Write-Host "  $_" }; throw 'cartes virtuelles introuvables' }
 

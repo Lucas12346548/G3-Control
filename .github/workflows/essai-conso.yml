@@ -30,6 +30,7 @@ jobs:
             sh $dossier/g3control/build.sh
           done
           mkdir -p sortie/ancien sortie/nouveau
+          x86_64-w64-mingw32-gcc -static -s -O2 -municode -o sortie/son.exe essais/son.c -lole32 -luuid -lksuser
           cp ../ancienne/g3control/target/x86_64-pc-windows-gnu/release/g3control.exe sortie/ancien/
           cp g3control/target/x86_64-pc-windows-gnu/release/g3control.exe sortie/nouveau/
       - uses: actions/upload-artifact@v4
