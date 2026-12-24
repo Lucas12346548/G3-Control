@@ -132,7 +132,7 @@ Elle apparaît quand elle a ouvert un son. Lance la, joue un son, puis rouvre la
 <details>
 <summary><b>Mes amis n'entendent pas mes sons sur Discord</b></summary>
 
-Dans la page Soundboard, vérifie que "Vers Discord" est sur le câble VB-CABLE et que "Couper le soundboard" est désactivé. Dans Discord, choisis "CABLE Output" comme périphérique d'entrée, ou suis la section Dans Discord plus haut. G3 Control doit rester ouvert.
+Dans la page Soundboard, vérifie que "Vers Discord" est sur le câble VB-CABLE et que "Couper les sons" est désactivé. Dans Discord, choisis "CABLE Output" comme périphérique d'entrée, ou suis la section Dans Discord plus haut. G3 Control doit rester ouvert.
 
 </details>
 
