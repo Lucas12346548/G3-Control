@@ -1,12 +1,13 @@
 //! Dessin de l'interface par le processeur. Aucun pilote graphique n'est chargé.
 //! L'écran est découpé en tuiles : seules les tuiles dont le contenu a changé sont redessinées.
 use egui::epaint::{ClippedPrimitive, ImageData, Primitive, Vertex};
-use egui::{Color32, TextureId, TexturesDelta};
-use std::collections::HashMap;
+use egui::{Color32, ColorImage, TextureId, TexturesDelta};
+use std::{collections::HashMap, sync::Arc};
 
 const TILE: i32 = 64;
 
-enum Pixels { Alpha(Vec<u8>), Color(Vec<Color32>) }
+/// Les images ne sont pas recopiées : le dessin garde celle d'egui
+enum Pixels { Alpha(Vec<u8>), Color(Arc<ColorImage>) }
 struct Texture { w: usize, h: usize, px: Pixels }
 
 #[derive(Default)]
@@ -27,7 +28,7 @@ impl Renderer {
         for (id, d) in &delta.set {
             let (w, h) = (d.image.width(), d.image.height());
             let px = match &d.image {
-                ImageData::Color(c) => Pixels::Color(c.pixels.clone()),
+                ImageData::Color(c) => Pixels::Color(c.clone()),
                 ImageData::Font(f) => Pixels::Alpha(f.srgba_pixels(None).map(|c| c.a()).collect()),
             };
             match d.pos {
@@ -37,7 +38,7 @@ impl Renderer {
                         let at = (y + row) * t.w + x;
                         match (&mut t.px, &px) {
                             (Pixels::Alpha(a), Pixels::Alpha(b)) => a[at..at + w].copy_from_slice(&b[row * w..(row + 1) * w]),
-                            (Pixels::Color(a), Pixels::Color(b)) => a[at..at + w].copy_from_slice(&b[row * w..(row + 1) * w]),
+                            (Pixels::Color(a), Pixels::Color(b)) => Arc::make_mut(a).pixels[at..at + w].copy_from_slice(&b.pixels[row * w..(row + 1) * w]),
                             _ => {}
                         }
                     }
@@ -165,6 +166,7 @@ fn texel(t: &Texture, u: f32, v: f32) -> [u32; 4] {
         }
         // Images : lissage entre les 4 pixels voisins
         Pixels::Color(c) => {
+            let c = &c.pixels;
             let fx = (u * t.w as f32 - 0.5).clamp(0.0, (t.w - 1) as f32);
             let fy = (v * t.h as f32 - 0.5).clamp(0.0, (t.h - 1) as f32);
             let (x, y) = (fx as usize, fy as usize);

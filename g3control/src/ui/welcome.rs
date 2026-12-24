@@ -8,11 +8,11 @@ const STEPS: [(&str, &str); 6] = [
     ("Ton soundboard", "Des sons que tes amis entendent sur Discord."),
     ("Les lumières de la table", "Tu choisis l'effet et les couleurs."),
     ("Près de l'horloge", "Un clic droit sur l'icône ouvre le menu rapide."),
-    ("C'est prêt", "Tu peux revoir cette présentation dans Paramètres."),
+    ("C'est prêt", "Tu peux revoir cette présentation dans Réglages."),
 ];
 const POINTS: [&[&str]; 6] = [
     &[],
-    &["Choisis les applis de chaque piste, puis règle leur volume.", "Mute coupe le son de la piste, à l'écran et sur la table.", "Le bouton lien envoie le son de la piste dans ton micro."],
+    &["Choisis les applis de chaque piste, puis règle leur volume.", "Mute coupe le son de la piste, à l'écran et sur la table.", "Vers micro envoie le son de la piste dans ton micro."],
     &["Importe un son sur un pad et lance le depuis la table, un clic ou F1 à F12.", "Un deuxième appui l'arrête.", "Sur Discord, il faut le câble virtuel. La page Soundboard te dit quoi faire."],
     &["Anneau éteint, réactif au son, fixe ou en respiration.", "Couleurs des mix, des boutons et des quatre pads.", "Un voyant rouge peut signaler les pistes coupées."],
     &["Sons, lumières et mute sans ouvrir la fenêtre.", "Mode jeu : un jeu en plein écran ferme la fenêtre de G3.", "Fenêtre fermée, G3 rend sa mémoire à Windows."],
@@ -27,14 +27,13 @@ fn finish(s: &mut Shared, view: &mut View) {
 /// Petite image d'une fenêtre aux couleurs du thème
 fn preview(p: &egui::Painter, r: Rect, theme: &theme::Theme) {
     p.rect_filled(r, 8.0, theme.bg);
-    let side = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(18.0, r.height() - 10.0));
-    p.rect_filled(side, 4.0, theme.side);
-    p.rect_filled(Rect::from_min_size(side.min + vec2(3.0, 4.0), vec2(12.0, 4.0)), 2.0, theme.accent);
-    let body = Rect::from_min_max(pos2(side.right() + 4.0, side.top()), r.max - vec2(5.0, 5.0));
+    let top = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(r.width() - 10.0, 13.0));
+    if theme.brand { gradient(p, top, 4.0, theme::LOGO_DARK, theme::LOGO_LIGHT); } else { p.rect_filled(top, 4.0, theme.side); }
+    p.rect_filled(Rect::from_center_size(top.center(), vec2(top.width() * 0.36, 6.0)), 3.0, if theme.brand { Color32::WHITE } else { theme.accent });
+    let body = Rect::from_min_max(pos2(top.left(), top.bottom() + 4.0), r.max - vec2(5.0, 5.0));
     p.rect_filled(body, 4.0, theme.card);
-    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 10.0), vec2(body.width() * 0.45, 6.0)), 3.0, theme.accent);
-    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 23.0), vec2(body.width() - 14.0, 5.0)), 2.5, theme.line);
-    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 33.0), vec2(body.width() * 0.65, 5.0)), 2.5, theme.line);
+    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 8.0), vec2(body.width() * 0.45, 6.0)), 3.0, theme.accent);
+    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 20.0), vec2(body.width() - 14.0, 5.0)), 2.5, theme.line);
 }
 
 fn themes(ui: &mut Ui, r: Rect, s: &mut Shared) {
@@ -129,7 +128,7 @@ fn scene(p: &egui::Painter, r: Rect, step: usize, time: f32) {
 }
 
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets) {
-    let motion = !s.p.reduce_motion;
+    let motion = !s.p.reduce_motion && !view.still;
     let time = if motion { ctx.request_repaint_after(std::time::Duration::from_millis(50)); ctx.input(|x| x.time) as f32 } else { 0.0 };
     egui::CentralPanel::default().frame(egui::Frame::none().fill(th().bg)).show(ctx, |ui| {
         let all = ui.max_rect();
@@ -137,7 +136,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         ui.painter().rect(card, 18.0, th().side, Stroke::new(1.0_f32, th().line));
         let inner = card.shrink(28.0);
         let step = view.step.min(STEPS.len() - 1);
-        ui.painter().image(assets.logo.id(), Rect::from_min_size(inner.min, Vec2::splat(52.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        assets.draw_logo(ui.painter(), Rect::from_min_size(inner.min, Vec2::splat(52.0)));
         let x = inner.left() + 68.0;
         label(ui.painter(), pos2(x, inner.top() + 2.0), Align2::LEFT_TOP, STEPS[step].0, 24.0, th().text, inner.right() - x);
         label(ui.painter(), pos2(x, inner.top() + 33.0), Align2::LEFT_TOP, STEPS[step].1, 14.0, th().dim, inner.right() - x);
@@ -145,7 +144,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         let footer = inner.bottom() - 34.0;
         if step == 0 {
             themes(ui, Rect::from_min_max(pos2(inner.left(), inner.top() + 140.0), pos2(inner.right(), footer)), s);
-            label(ui.painter(), pos2(inner.left(), footer - 56.0), Align2::LEFT_CENTER, "Tu peux le changer plus tard dans Paramètres.", 13.0, th().dim, inner.width());
+            label(ui.painter(), pos2(inner.left(), footer - 56.0), Align2::LEFT_CENTER, "Tu peux le changer plus tard dans Réglages.", 13.0, th().dim, inner.width());
         } else {
             let picture = Rect::from_min_size(pos2(inner.left(), inner.top() + 78.0), vec2(inner.width(), (footer - inner.top() - 190.0).clamp(90.0, 170.0)));
             scene(ui.painter(), picture, step, time);
@@ -158,7 +157,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
 
         let last = step == STEPS.len() - 1;
         let next = Rect::from_min_size(pos2(inner.right() - 130.0, footer), vec2(130.0, 34.0));
-        if button(ui, next, Id::new("w-next"), th().accent, None, if last { "Commencer" } else { "Suivant" }, th().on_accent).clicked() {
+        if primary(ui, next, Id::new("w-next"), None, if last { "Commencer" } else { "Suivant" }).clicked() {
             if last { finish(s, view) } else { view.step = step + 1; }
         }
         if step > 0 {

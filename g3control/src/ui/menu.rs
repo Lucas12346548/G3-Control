@@ -58,7 +58,7 @@ fn lights(ui: &mut Ui, s: &mut Shared, cmds: &mut Vec<Cmd>) {
 
 /// Dessine le menu et rend la hauteur qu'il lui faut
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>) -> f32 {
-    prepare(ctx, s, assets);
+    prepare(ctx, s, view, assets);
     let mut height = 0.0;
     egui::CentralPanel::default().frame(egui::Frame::none().fill(th().card)).show(ctx, |ui| {
         let all = ui.max_rect();
@@ -69,7 +69,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
 
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-        ui.painter().image(assets.logo.id(), Rect::from_min_size(head.min + vec2(2.0, 3.0), Vec2::splat(34.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        assets.draw_logo(ui.painter(), Rect::from_min_size(head.min + vec2(2.0, 3.0), Vec2::splat(34.0)));
         label(ui.painter(), head.min + vec2(46.0, 3.0), Align2::LEFT_TOP, concat!("G3 Control ", env!("CARGO_PKG_VERSION")), 15.0, th().text, head.width() - 46.0);
         let dot = if s.connected { th().accent } else { Color32::from_rgb(245, 160, 70) };
         ui.painter().circle_filled(head.min + vec2(50.0, 30.0), 4.0, dot);

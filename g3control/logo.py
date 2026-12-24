@@ -10,3 +10,4 @@ def taille(n): return im.resize((n, n), Image.LANCZOS)
 tailles = [256, 128, 64, 48, 40, 32, 24, 20, 16]
 taille(256).save("icon.ico", sizes=[(n, n) for n in tailles], append_images=[taille(n) for n in tailles[1:]])
 open("icon.rgba", "wb").write(taille(64).tobytes())
+open("assets/logo128.rgba", "wb").write(taille(128).tobytes())

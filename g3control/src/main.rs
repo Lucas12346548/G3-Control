@@ -7,6 +7,7 @@ mod engine;
 mod icons;
 mod render;
 mod sound;
+mod table_data;
 mod tray;
 mod ui;
 mod update;
@@ -15,10 +16,10 @@ use engine::{Cmd, Shared};
 use sound::*;
 use std::{fs, sync::{atomic::{AtomicBool, Ordering}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{BOOL, HWND, POINT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
 use winit::keyboard::{Key, NamedKey};
 use winit::platform::windows::WindowBuilderExtWindows;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -28,6 +29,8 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Icon, Theme, Window, WindowBuilder, WindowLevel};
 
 const ICON: &[u8] = include_bytes!("../icon.rgba");
+/// Le même logo en plus grand, pour rester net dans la fenêtre à 200 %
+const LOGO: &[u8] = include_bytes!("../assets/logo128.rgba");
 /// 60 images par seconde au maximum
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -51,6 +54,12 @@ struct Gui {
 
 fn hwnd(window: &Window) -> Option<HWND> {
     match window.window_handle().ok()?.as_raw() { RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)), _ => None }
+}
+/// Faux si Windows désactive les animations (Accessibilité, Effets visuels)
+fn system_animations() -> bool {
+    let mut on = BOOL(1);
+    unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut BOOL as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+    on.as_bool()
 }
 /// Pose le menu contre le point cliqué, sans sortir de l'écran, avec des coins arrondis
 fn place_menu(window: &Window, at: (i32, i32), size: PhysicalSize<u32>) {
@@ -103,7 +112,8 @@ impl Gui {
         ui::setup(&ctx);
         let input = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), Some(1024));
         view.auto = auto::autostart();
-        let assets = ui::Assets::new(&ctx, ICON, view.page);
+        view.still = !system_animations();
+        let assets = ui::Assets::new(&ctx, LOGO, view.page);
         let now = Instant::now();
         Some(Gui { window, ctx, input, renderer: Default::default(), assets, next: Some(now), last: now - FRAME, shown: false, ours: false, menu })
     }
