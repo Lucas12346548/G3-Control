@@ -24,9 +24,9 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
           git worktree add ../ancienne "$(git log --format=%H --grep='^Version 2.6 ' -1)"
           for dossier in . ../ancienne; do
-            # Pour l'essai seulement : une sortie de Voicemeeter sert de micro, la machine n'en a aucun vrai
-            sed -i 's/^pub fn is_virtual(n: &str) -> bool {$/&\n    if n.starts_with("Voicemeeter Out 1") { return false; }/' $dossier/g3control/src/sound.rs
-            grep -c 'Voicemeeter Out 1' $dossier/g3control/src/sound.rs
+            # Pour l'essai seulement : le câble sert de micro, la machine n'en a aucun vrai
+            sed -i 's/^pub fn is_virtual(n: &str) -> bool {$/&\n    if n.starts_with("CABLE Output") { return false; }/' $dossier/g3control/src/sound.rs
+            grep -c 'starts_with("CABLE Output") { return false' $dossier/g3control/src/sound.rs
             sh $dossier/g3control/build.sh
           done
           mkdir -p sortie/ancien sortie/nouveau

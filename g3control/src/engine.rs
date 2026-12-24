@@ -606,12 +606,12 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             let mut s = shared.lock().unwrap();
             if s.p.game_mode && crate::tray::game_over_window() { s.hide = true; drop(s); wake(); }
         }
-        // Fenêtre ouverte ou son en cours : on attend. Ensuite la mémoire est rendue une fois, puis seulement
-        // si elle a regonflé : la rendre sans raison faisait relire des pages sur le disque.
+        // Fenêtre ouverte ou son en cours : on attend. Ensuite la mémoire est rendue, puis de nouveau
+        // toutes les 30 secondes si elle a regonflé au-delà d'un mégaoctet.
         if shown || playing.iter().any(|&p| p) {
             (next_trim, trimmed) = (Instant::now() + Duration::from_secs(3), false);
         } else if Instant::now() >= next_trim {
-            if !trimmed || unsafe { private_bytes() }.map_or(true, |b| b > 1_800_000) { trim_memory(); trimmed = true; }
+            if !trimmed || unsafe { private_bytes() }.map_or(true, |b| b > 1_000_000) { trim_memory(); trimmed = true; }
             next_trim = Instant::now() + Duration::from_secs(30);
         }
         // Les mesures ne sont affichées que dans la fenêtre. Fenêtre fermée : une ligne au journal toutes les 5 minutes.

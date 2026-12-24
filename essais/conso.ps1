@@ -31,8 +31,8 @@ Restart-Service audiosrv -Force
 Start-Sleep 10
 
 $profil = @{ welcome = $false; discord_auto = $false; auto_done = $true; mic_on = $true; monitor_on = $true
-    input = 'Voicemeeter Out 1 (VB-Audio Voicemeeter VAIO)'; output = 'Speakers (VB-Audio Virtual Cable)'
-    monitor_dev = 'Speakers (VB-Audio Voicemeeter VAIO)'; assign = @(@('Discord'), @('Volume principal'), @('brave'), @('Micro Windows')) } | ConvertTo-Json -Depth 4
+    input = 'CABLE Output (VB-Audio Virtual Cable)'; output = 'Speakers (VB-Audio Voicemeeter VAIO)'
+    monitor_dev = 'Speakers (VB-Audio Virtual Cable)'; assign = @(@('Discord'), @('Volume principal'), @('brave'), @('Micro Windows')) } | ConvertTo-Json -Depth 4
 
 function Mesurer($nom, $exe) {
     $reglages = "$env:APPDATA\g3control"
