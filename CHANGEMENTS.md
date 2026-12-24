@@ -1,5 +1,14 @@
 # Changements
 
+## Version 3.0
+1. Interface entièrement nouvelle, aux couleurs du logo. La page Mixage montre les 4 pistes, leur volume, leur Mute, les 4 pads, Bruit et Retour casque.
+2. Page RGB : la table en 3D (vue 3D ou vue du dessus) change avec tes réglages. Onglets Anneau, Pads, Mute, Mix et Touches.
+3. Réglages rangés en 5 catégories : Démarrage, Apparence, Table G3, Mise à jour et Utilisation du PC.
+4. Nouveau thème G3 aux couleurs du logo, choisi par défaut. Le thème Minuit est remplacé par Sombre.
+5. Animations courtes. Elles sont coupées si Windows les désactive.
+6. Plus aucun redessin quand rien ne bouge. Mesuré sur Windows Server 2025 sans table : fenêtre ouverte, 5,6 à 10,4 Mo et 0,24 % d'un coeur au plus. Fenêtre fermée, 0,7 Mo et 0 %. La fenêtre ouverte prend plus de mémoire que la version 2.7 (2,1 Mo sur la première page).
+7. La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
+
 ## Version 2.7
 1. Volume du micro : G3 retient lui même les pics de ta voix et met le câble virtuel à 100 %. Au test, une voix faible sort environ 8 fois plus fort à 970 % qu'à 100 %.
 2. Nouvelle barre sous le volume du micro : le niveau que Discord reçoit. G3 prévient si Discord écoute ton micro au lieu du câble.

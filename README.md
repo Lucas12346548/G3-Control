@@ -25,7 +25,7 @@ G3 Control est un projet indépendant. Il n'est ni affilié ni approuvé par MAO
 | --- | --- | --- |
 | Une piste par fader. Tu choisis des applications, un micro ou le volume principal. | Bouton sur la table ou à l'écran, avec le voyant rouge sur la table (réglable). | 4 pads avec ton son, un nom, un volume et une couleur. |
 | **🎙️ Micro** | **💡 Lumières** | **💾 Sauvegarde** |
-| Réduction du bruit sur deux niveaux, retour casque, et ta voix envoyée vers Discord avec les sons. | Anneau, mix, boutons muet et actif, touches en blanc, intensité. | Un seul fichier à copier sur une clé USB pour retrouver tes réglages sur un autre PC. |
+| Réduction du bruit sur deux niveaux, retour casque, et ta voix envoyée vers Discord avec les sons. | Anneau, pads, mix, boutons muet et actif, touches, luminosité, avec la table en 3D. | Un seul fichier à copier sur une clé USB pour retrouver tes réglages sur un autre PC. |
 
 Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peut démarrer avec Windows et rester près de l'horloge.
 
@@ -33,7 +33,7 @@ Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peu
 
 Un clic droit sur l'icône ouvre le menu : les quatre sons, le mute des pistes, les lumières de la table et le mode jeu, sans ouvrir la fenêtre.
 
-À la première installation, une présentation te fait choisir ton thème et te montre les fonctions. Tu peux la passer, et la revoir depuis Paramètres.
+À la première installation, une présentation te fait choisir ton thème et te montre les fonctions. Tu peux la passer, et la revoir depuis Réglages.
 
 <p align="center"><img src="images/bienvenue.png" width="560" alt="Présentation avec le choix du thème"> <img src="images/menu.png" width="230" alt="Menu près de l'horloge"></p>
 
@@ -64,21 +64,21 @@ Le mode jeu ferme la fenêtre quand un jeu passe en plein écran sur le même é
 ## Premiers pas
 
 1. Branche ta MAONO G3 en USB et ferme MAONO Arena.
-2. Ouvre G3 Control. En bas à gauche, le texte passe de "Recherche de la G3" à "G3 connectée".
-3. Clique sur le rond d'une piste et coche ce que le fader doit régler.
-4. Ouvre la page Soundboard et clique sur "Importer" sous un pad pour choisir un son.
+2. Ouvre G3 Control. En haut à droite, le texte passe de "G3 absente" à "G3 connectée".
+3. Clique sur le haut d'une piste et coche ce que le fader doit régler.
+4. Ouvre la page Soundboard et clique sur un pad puis sur "Choisir un fichier".
 
 <p align="center"><img src="images/pistes.png" width="780" alt="Choix des applications et des micros d'une piste"></p>
 
 ## Les pages du logiciel
 
-### Accueil
+### Mixage
 
 Les quatre faders, les boutons Mute, la réduction du bruit, le monitoring et les quatre pads.
 
 Le bouton lien, à côté de Mute, envoie le son de la piste dans ton micro : tes amis entendent ta musique ou ta vidéo sur Discord. Il faut le câble virtuel. Coupe la suppression du bruit dans Discord, sinon il efface la musique. Sur « Volume principal », Discord n'est pas renvoyé.
 
-<p align="center"><img src="images/accueil.png" width="780" alt="Page Accueil"></p>
+<p align="center"><img src="images/accueil.png" width="780" alt="Page Mixage"></p>
 
 ### Soundboard
 
@@ -89,14 +89,18 @@ Le bouton lien, à côté de Mute, envoie le son de la piste dans ton micro : te
 
 <p align="center"><img src="images/soundboard.png" width="780" alt="Page Soundboard"></p>
 
-### Lumières
+### RGB
+
+La table en 3D montre le résultat. Tu peux cliquer sur une zone de la table pour la régler.
+
 
 1. Anneau éteint, réactif au son, fixe ou en respiration.
 2. Couleurs des mix live, perso et chat.
-3. Couleurs du bouton muet et du bouton actif.
-4. Touches en blanc et intensité.
+3. Couleurs des quatre pads.
+4. Couleurs des boutons Mute, piste active et piste coupée.
+5. Touches blanches ou sombres, et luminosité.
 
-<p align="center"><img src="images/lumieres.png" width="564" alt="Page RGB"></p>
+<p align="center"><img src="images/lumieres.png" width="780" alt="Page RGB avec la table en 3D"></p>
 
 ### Profils
 
@@ -110,25 +114,25 @@ Pour passer tes réglages sur un autre PC :
 
 Le fichier contient les réglages, les lumières, le volume du micro, les applications de chaque piste et les sons. Si le micro ou le casque porte un autre nom sur l'autre PC, le logiciel le choisit à nouveau. "Démarrer avec Windows" et les pistes coupées sur le moment n'y sont pas.
 
-### Paramètres
+### Réglages
 
-Démarrage avec Windows, voyant rouge, action de la croix, recherche de mise à jour et dossier du journal.
+Cinq catégories : Démarrage, Apparence, Table G3, Mise à jour et Utilisation du PC.
 
-<p align="center"><img src="images/parametres.png" width="780" alt="Page Paramètres"></p>
+<p align="center"><img src="images/parametres.png" width="780" alt="Page Réglages"></p>
 
 ## Dans Discord
 
 1. Dans la page Soundboard, choisis ton micro dans "Mon micro" et ton casque dans "Mon casque (retour)".
 2. Laisse "Vers Discord (câble virtuel)" sur le câble VB-CABLE.
-3. Coche "Démarrer avec Windows" dans Paramètres. G3 Control met alors le câble en micro par défaut de Windows.
+3. Active "Démarrer avec Windows" dans Réglages. G3 Control met alors le câble en micro par défaut de Windows.
 4. Dans Discord, laisse le micro sur "Par défaut" et coupe la suppression du bruit. Sans le démarrage avec Windows, choisis "CABLE Output" comme périphérique d'entrée.
 
-Le réglage "Volume micro" monte jusqu'à 1000 %. G3 retient lui même les pics de ta voix. La barre sous le réglage montre ce que Discord reçoit. Dans Discord, coupe le contrôle automatique du gain, sinon il annule ton réglage.
+Le réglage "Volume de ma voix" monte jusqu'à 1000 %. G3 retient lui même les pics de ta voix. La barre sous le réglage montre ce que Discord reçoit. Dans Discord, coupe le contrôle automatique du gain, sinon il annule ton réglage.
 
 ## Questions fréquentes
 
 <details>
-<summary><b>Le logiciel reste sur "Recherche de la G3"</b></summary>
+<summary><b>Le logiciel reste sur "G3 absente"</b></summary>
 
 Vérifie que la table est branchée en USB. Ferme MAONO Arena et les autres logiciels de mixage. Ils peuvent garder la table pour eux seuls.
 
@@ -151,7 +155,7 @@ Dans la page Soundboard, vérifie que "Vers Discord" est sur le câble VB-CABLE 
 <details>
 <summary><b>Ma voix est trop faible</b></summary>
 
-Monte "Volume micro" dans la page Soundboard. Il va jusqu'à 1000 %. G3 retient lui même les pics de ta voix. La barre sous le réglage montre ce que Discord reçoit. Dans Discord, coupe le contrôle automatique du gain, sinon il annule ton réglage.
+Monte "Volume de ma voix" dans la page Soundboard. Il va jusqu'à 1000 %. G3 retient lui même les pics de ta voix. La barre sous le réglage montre ce que Discord reçoit. Dans Discord, coupe le contrôle automatique du gain, sinon il annule ton réglage.
 
 </details>
 
@@ -210,7 +214,7 @@ Le nom du fichier téléchargé peut contenir un numéro. Adapte la commande.
 <details>
 <summary><b>Tes fichiers</b></summary>
 
-Ils sont dans `%APPDATA%\g3control`. Le bouton "Ouvrir le dossier du journal" de la page Paramètres ouvre ce dossier.
+Ils sont dans `%APPDATA%\g3control`. Le bouton "Ouvrir le dossier" (Réglages, Utilisation du PC) ouvre ce dossier.
 
 | Fichier ou dossier | Contenu |
 | --- | --- |
