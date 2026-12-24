@@ -24,30 +24,17 @@ Faire-Confiance cable
 $p = Start-Process "$dossier\cable\VBCABLE_Setup_x64.exe" -ArgumentList '-i', '-h' -WorkingDirectory "$dossier\cable" -PassThru
 if (-not $p.WaitForExit(120000)) { throw 'installation du câble sans réponse' }
 
-# Deuxième carte virtuelle : le « casque » sur lequel l'application joue
-curl.exe -sS -L --fail -o scream.zip https://github.com/duncanthrax/scream/releases/download/4.0/Scream4.0.zip
-Expand-Archive scream.zip scream -Force
-Faire-Confiance scream
-$inf = Get-ChildItem scream -Recurse -Filter Scream.inf | Where-Object FullName -match 'x64' | Select-Object -First 1
-$devcon = Get-ChildItem scream -Recurse -Filter devcon-x64.exe | Select-Object -First 1
-$p = Start-Process $devcon.FullName -ArgumentList 'install', "`"$($inf.FullName)`"", '*Scream' -PassThru -NoNewWindow
-# Machine d'essai jetable : on répond « Installer » à la question de Windows sur ce pilote libre
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$fin = (Get-Date).AddSeconds(150)
-while (-not $p.HasExited -and (Get-Date) -lt $fin) {
-    Start-Sleep 3
-    $racine = [System.Windows.Automation.AutomationElement]::RootElement
-    $fenetre = $racine.FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Windows Security')))
-    if (-not $fenetre) { continue }
-    $boutons = $fenetre.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-    foreach ($bouton in $boutons) {
-        Write-Host "bouton vu : $($bouton.Current.Name)"
-        if ($bouton.Current.Name -match '^Install') { $bouton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break }
-    }
-}
-if (-not $p.HasExited) { throw 'installation de la deuxième carte sans réponse' }
+# Deuxième carte virtuelle, signée par le même éditeur : le « casque » sur lequel l'application joue
+curl.exe -sS -L --fail -o vm.zip https://download.vb-audio.com/Download_CABLE/VoicemeeterSetup_v1134.zip
+Expand-Archive vm.zip vm -Force
+$exe = Get-ChildItem vm -Recurse -Filter *.exe | Where-Object Name -match 'setup' | Select-Object -First 1
+if (-not $exe) { Get-ChildItem vm -Recurse | ForEach-Object { Write-Host $_.FullName }; throw 'installateur Voicemeeter introuvable' }
+Faire-Confiance vm
+$p = Start-Process $exe.FullName -ArgumentList '-i', '-h' -WorkingDirectory $exe.DirectoryName -PassThru
+if (-not $p.WaitForExit(150000)) { throw 'installation de la deuxième carte sans réponse' }
 Restart-Service audiosrv -Force
 Start-Sleep 10
+Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "périph : $($_.FriendlyName) $($_.Status)" }
 
 $son = "$env:GITHUB_WORKSPACE\nouveau\son.exe"
 $g3 = "$env:GITHUB_WORKSPACE\nouveau\g3control.exe"
@@ -62,7 +49,7 @@ function Mesurer([bool]$allume, [string]$piste) {
     [IO.File]::WriteAllText("$reglages\profile.json", $profil)
     Start-Process $g3 -ArgumentList '--background' | Out-Null
     Start-Sleep 4
-    $joue = Start-Process $son -ArgumentList 'jouer', 'Scream' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
+    $joue = Start-Process $son -ArgumentList 'jouer', '"VoiceMeeter Input"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
     $lignes = & $son ecouter 'CABLE Output' 34
     $joue.WaitForExit()
     Get-Content joue.txt | Write-Host
