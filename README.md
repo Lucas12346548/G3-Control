@@ -123,7 +123,7 @@ Démarrage avec Windows, voyant rouge, action de la croix, recherche de mise à 
 3. Coche "Démarrer avec Windows" dans Paramètres. G3 Control met alors le câble en micro par défaut de Windows.
 4. Dans Discord, laisse le micro sur "Par défaut" et coupe la suppression du bruit. Sans le démarrage avec Windows, choisis "CABLE Output" comme périphérique d'entrée.
 
-Le réglage "Volume micro" monte jusqu'à 1000 %. Une voix poussée fort peut saturer.
+Le réglage "Volume micro" monte jusqu'à 1000 %. G3 retient lui même les pics de ta voix. La barre sous le réglage montre ce que Discord reçoit. Dans Discord, coupe le contrôle automatique du gain, sinon il annule ton réglage.
 
 ## Questions fréquentes
 
@@ -151,7 +151,7 @@ Dans la page Soundboard, vérifie que "Vers Discord" est sur le câble VB-CABLE 
 <details>
 <summary><b>Ma voix est trop faible</b></summary>
 
-Monte "Volume micro" dans la page Soundboard. Il va jusqu'à 1000 %. Une voix poussée fort peut saturer.
+Monte "Volume micro" dans la page Soundboard. Il va jusqu'à 1000 %. G3 retient lui même les pics de ta voix. La barre sous le réglage montre ce que Discord reçoit. Dans Discord, coupe le contrôle automatique du gain, sinon il annule ton réglage.
 
 </details>
 

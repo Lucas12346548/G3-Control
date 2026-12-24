@@ -1,5 +1,11 @@
 # Changements
 
+## Version 2.7
+1. Volume du micro : G3 retient lui même les pics de ta voix et met le câble virtuel à 100 %. Au test, une voix faible sort environ 8 fois plus fort à 970 % qu'à 100 %.
+2. Nouvelle barre sous le volume du micro : le niveau que Discord reçoit. G3 prévient si Discord écoute ton micro au lieu du câble.
+3. Fenêtre fermée et voix activée : environ 40 % de processeur en moins et 0,7 Mo de mémoire en moyenne (mesuré sur Windows Server 2025 sans table).
+4. La table, les faders et les commandes USB ne changent pas.
+
 ## Version 2.6
 1. Nouveau menu près de l'horloge (clic droit) : les quatre sons, le mute des pistes, les lumières de la table, le mode jeu et la mise à jour.
 2. Présentation à la première installation, avec le choix du thème et un bouton "Passer". Elle se relance depuis Paramètres.
