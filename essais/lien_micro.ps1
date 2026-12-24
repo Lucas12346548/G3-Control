@@ -59,6 +59,10 @@ function Mesurer([bool]$allume, [string]$piste) {
     Start-Sleep 4
     $joue = Start-Process $son -ArgumentList 'jouer', '"Voicemeeter VAIO"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
     $lignes = & $son ecouter 'CABLE Output' 34
+    $g = Get-Process g3control -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($g) { $c = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($g.Id)"; Write-Host "RESULTAT mémoire, bouton $(if ($allume) { 'allumé' } else { 'éteint' }) : $([math]::Round($c.WorkingSetPrivate / 1MB, 1)) Mo" }
+    $trous = @($lignes | Where-Object { $_ -match '^seconde\s+([3-7]|2[5-9]|3[01]) : 0[.,][0-2]' }).Count
+    if ($allume) { Write-Host "RESULTAT secondes à 100 % avec un son faible ou coupé : $trous" }
     $joue.WaitForExit()
     Get-Content joue.txt | Write-Host
     $lignes | Write-Host

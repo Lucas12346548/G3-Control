@@ -57,6 +57,13 @@ if (-not $ouvert) { throw 'le clic droit n''ouvre pas le menu' }
 Start-Sleep 20
 Write-Host "RESULTAT menu fermé : $(-not (Visible 'Menu')), mémoire $(Mo $p.Id) Mo"
 
+Clic-Droit; Start-Sleep 4
+Add-Type -Name Souris -Namespace N -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 200, 200
+[N.Souris]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [N.Souris]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep 3
+Write-Host "RESULTAT clic ailleurs, menu fermé : $(-not (Visible 'Menu'))"
+
 # Ouvre la fenêtre (deuxième lancement), puis un faux jeu en plein écran
 Start-Process $exe | Out-Null
 Start-Sleep 8
