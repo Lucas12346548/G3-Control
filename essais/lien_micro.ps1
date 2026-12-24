@@ -31,10 +31,21 @@ Faire-Confiance scream
 $inf = Get-ChildItem scream -Recurse -Filter Scream.inf | Where-Object FullName -match 'x64' | Select-Object -First 1
 $devcon = Get-ChildItem scream -Recurse -Filter devcon-x64.exe | Select-Object -First 1
 $p = Start-Process $devcon.FullName -ArgumentList 'install', "`"$($inf.FullName)`"", '*Scream' -PassThru -NoNewWindow
-if (-not $p.WaitForExit(120000)) {
-    Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "fenêtre ouverte : $($_.ProcessName) « $($_.MainWindowTitle) »" }
-    throw 'installation de la deuxième carte sans réponse'
+# Machine d'essai jetable : on répond « Installer » à la question de Windows sur ce pilote libre
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$fin = (Get-Date).AddSeconds(150)
+while (-not $p.HasExited -and (Get-Date) -lt $fin) {
+    Start-Sleep 3
+    $racine = [System.Windows.Automation.AutomationElement]::RootElement
+    $fenetre = $racine.FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Windows Security')))
+    if (-not $fenetre) { continue }
+    $boutons = $fenetre.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+    foreach ($bouton in $boutons) {
+        Write-Host "bouton vu : $($bouton.Current.Name)"
+        if ($bouton.Current.Name -match '^Install') { $bouton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); break }
+    }
 }
+if (-not $p.HasExited) { throw 'installation de la deuxième carte sans réponse' }
 Restart-Service audiosrv -Force
 Start-Sleep 10
 
