@@ -9,7 +9,6 @@
 <a href="https://github.com/Lucas12346548/G3-Control/releases"><img src="https://img.shields.io/github/downloads/Lucas12346548/G3-Control/total?label=t%C3%A9l%C3%A9chargements&color=0a84ff" alt="Nombre de téléchargements"></a>
 <img src="https://img.shields.io/badge/Windows-10%20et%2011%2C%2064%20bits-0a84ff" alt="Windows 10 et 11, 64 bits">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0a84ff" alt="Licence MIT"></a>
-<a href="#sécurité"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FLucas12346548%2FG3-Control%2Fvirustotal%2Fbadge.json&cacheSeconds=300" alt="Résultat VirusTotal"></a>
 </p>
 
 <p align="center"><a href="https://github.com/Lucas12346548/G3-Control/releases/latest/download/MAONO_G3_Control_Setup.exe"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-0a84ff?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
@@ -176,12 +175,6 @@ Non. Le logiciel est fait pour la MAONO G3.
 Dans les paramètres de Windows, page Applications, désinstalle G3 Control. Windows te demande si tu veux aussi supprimer tes réglages. Réponds Non pour les garder.
 
 </details>
-
-## Sécurité
-
-<a href="https://github.com/Lucas12346548/G3-Control/deployments/VirusTotal"><img src="https://raw.githubusercontent.com/Lucas12346548/G3-Control/virustotal/carte.svg" width="760" alt="Résultat de l'analyse VirusTotal de la dernière version"></a>
-
-Avant la publication d'une nouvelle version, l'installateur et le programme passent chez [VirusTotal](https://www.virustotal.com). Le rapport est dans les notes de la version et dans "Deployments".
 
 ## Bon à savoir
 

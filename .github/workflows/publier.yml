@@ -64,9 +64,11 @@ jobs:
         shell: pwsh
         run: ./essais/mise_a_jour.ps1
 
-  installateur:
+  publier:
     needs: [logiciel, essai]
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -91,58 +93,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: installateur
-          path: g3control-installeur/sortie/*
+          path: g3control-installeur/sortie/MAONO_G3_Control_Setup.exe
           if-no-files-found: error
-
-  # La version est-elle nouvelle ? Sinon rien à analyser ni à publier.
-  nouvelle:
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: v
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(grep -m1 '^version' g3control/Cargo.toml | cut -d'"' -f2)
-          version=${version%.0}
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "La version $version est déjà publiée."
-            exit 0
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-  # Aucune version ne sort avec un virus reconnu par VirusTotal.
-  virustotal:
-    needs: [nouvelle, installateur]
-    if: needs.nouvelle.outputs.version != ''
-    permissions:
-      contents: write
-    uses: ./.github/workflows/virustotal.yml
-    with:
-      version: ${{ needs.nouvelle.outputs.version }}
-      fichiers: |
-        Installateur=installateur/MAONO_G3_Control_Setup.exe
-        Programme installé=logiciel/g3control.exe
-    secrets:
-      VT_API_KEY: ${{ secrets.VT_API_KEY }}
-
-  publier:
-    needs: [nouvelle, virustotal]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: installateur
-          path: g3control-installeur/sortie
-      - uses: actions/download-artifact@v4
-        with:
-          name: virustotal
-          path: resultat
       - name: Publier si la version est nouvelle
         shell: bash
         env:
@@ -156,10 +108,7 @@ jobs:
           fi
           # Les notes sont la partie "## Version X" de CHANGEMENTS.md
           awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
-          printf '\n' >> notes.md
-          cat resultat/notes.md >> notes.md
           fichiers=(g3control-installeur/sortie/MAONO_G3_Control_Setup.exe)
           fiche=g3control-installeur/sortie/g3control-update.txt
           if [ -f "$fiche" ]; then fichiers+=("$fiche"); fi
           gh release create "v$version" --target "$GITHUB_SHA" --latest --title "G3 Control $version" --notes-file notes.md "${fichiers[@]}"
-          sh .github/carte.sh resultat "v$version"
