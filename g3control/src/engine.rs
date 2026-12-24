@@ -33,6 +33,9 @@ pub struct Shared {
     pub msg: String,
     pub cpu: f32,
     pub ram: f32,
+    /// Ce que G3 envoie de ta voix (0 à 1), et où Discord enregistre
+    pub voice: f32,
+    pub discord: Option<bool>,
 }
 pub enum Cmd { Level(usize, u8), Mute(usize), ToMic(usize), Assigned(usize), Release(usize, String), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
 
@@ -144,7 +147,7 @@ impl Target {
         m.as_ref().and_then(|m| m.GetPeakValue().ok()).unwrap_or(0.0)
     }
 }
-unsafe fn process_name(pid: u32) -> Option<(String, String)> {
+pub unsafe fn process_name(pid: u32) -> Option<(String, String)> {
     if pid == 0 { return Some(("Sons système".into(), String::new())); }
     let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
     let mut buf = [0u16; 520];
@@ -326,6 +329,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     let (mut saved, mut last_save, mut last_audio) = (None::<Profile>, Instant::now(), Instant::now());
     let (mut next_trim, mut trimmed) = (Instant::now() + Duration::from_secs(5), false);
     let mut last_game = Instant::now();
+    let (mut last_discord, mut told_discord) = (None::<Instant>, None);
     let (mut heard_before, mut tapped, mut last_roots) = (HashSet::new(), HashSet::new(), Instant::now());
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let watch = unsafe { watch_devices() };
@@ -526,6 +530,10 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 heard_before = heard;
             }
             if let Some(msg) = audio.share(&s.p, &tapped) { s.msg = msg; changed = true; }
+            // La barre monte d'un coup et redescend doucement
+            let voice = if shown { audio.level().max(s.voice * 0.7) } else { 0.0 };
+            let voice = if voice < 0.01 { 0.0 } else { voice };
+            if (voice - s.voice).abs() > 0.02 || (voice == 0.0 && s.voice != 0.0) { meters = true; s.voice = voice; }
             for i in 0..4 {
                 let first = targets.iter().find(|t| s.p.assign[i].contains(&t.0)).map(|t| &t.1);
                 // Volume changé dans Windows : l'écran et les LED suivent
@@ -545,6 +553,15 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 let peak = if shown { targets.iter().filter(|t| s.p.assign[i].contains(&t.0)).map(|t| unsafe { t.1.peak() }).fold(0.0, f32::max) } else { 0.0 };
                 if (peak - s.peak[i]).abs() > 0.04 || (peak == 0.0 && s.peak[i] != 0.0) { meters = true; s.peak[i] = peak; }
             }
+        }
+        // Discord écoute-t-il le câble ou le micro directement ? Regardé seulement fenêtre ouverte.
+        if shown && due(last_discord, 3000) {
+            last_discord = Some(Instant::now());
+            let now = crate::auto::discord_input();
+            if now != told_discord { told_discord = now; journal(format!("Discord enregistre : {}", match now { Some(true) => "le câble", Some(false) => "un micro directement", None => "rien" })); }
+            let mut s = shared.lock().unwrap();
+            changed |= s.discord != now;
+            s.discord = now;
         }
         // Table débranchée : ses entrées et sorties audio sont à rouvrir
         if lost { dev = None; audio = Audio::default(); seen_devices.clear(); last_audio = Instant::now(); }

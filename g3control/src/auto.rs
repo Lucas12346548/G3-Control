@@ -4,7 +4,7 @@ use crate::sound::{is_cable, is_cable_in, is_cable_out, is_virtual, names, Profi
 use std::ffi::c_void;
 use windows::core::{w, Interface, IUnknown, GUID, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Media::Audio::*;
+use windows::Win32::Media::Audio::{*, Endpoints::IAudioEndpointVolume};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
 
@@ -94,6 +94,52 @@ fn first_real(list: &[String], preferred: Option<String>) -> String {
     preferred.filter(|n| !is_virtual(n) && list.contains(n))
         .or_else(|| list.iter().find(|n| !is_virtual(n) && n.contains("(G3)")).cloned())   // la table d'abord
         .or_else(|| list.iter().find(|n| !is_virtual(n)).cloned()).unwrap_or_default()
+}
+
+/// Câble à fond dans Windows : son entrée, sa sortie et le volume de G3 Control dans le mélangeur
+pub fn full_volume(output: &str) {
+    unsafe {
+        let Some(e) = enumerator() else { return };
+        for flow in [eRender, eCapture] {
+            let Ok(all) = e.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else { continue };
+            for d in (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()) {
+                let Some(name) = name_of(&d) else { continue };
+                if !(if flow == eRender { name == output && is_cable_in(&name) } else { is_cable_out(&name) }) { continue; }
+                if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                    let _ = v.SetMasterVolumeLevelScalar(1.0, std::ptr::null());
+                    let _ = v.SetMute(false, std::ptr::null());
+                }
+                if flow == eRender {
+                    if let Ok(v) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).and_then(|m| m.GetSimpleAudioVolume(None, 0)) {
+                        let _ = v.SetMasterVolume(1.0, std::ptr::null());
+                        let _ = v.SetMute(false, std::ptr::null());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Où Discord enregistre en ce moment : Some(true) le câble, Some(false) un micro directement,
+/// None s'il n'enregistre rien (pas en vocal).
+pub fn discord_input() -> Option<bool> {
+    let mut found = None;
+    unsafe {
+        let all = enumerator()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE).ok()?;
+        for d in (0..all.GetCount().ok()?).filter_map(|i| all.Item(i).ok()) {
+            let Ok(list) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).and_then(|m| m.GetSessionEnumerator()) else { continue };
+            let listening = (0..list.GetCount().unwrap_or(0)).filter_map(|i| list.GetSession(i).ok()).any(|c| {
+                c.GetState() == Ok(AudioSessionStateActive)
+                    && c.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId()).ok()
+                        .and_then(|pid| crate::engine::process_name(pid)).map_or(false, |p| p.0.to_lowercase().starts_with("discord"))
+            });
+            if listening {
+                if name_of(&d).map_or(false, |n| is_cable_out(&n)) { return Some(true); }
+                found = Some(false);
+            }
+        }
+    }
+    found
 }
 
 /// Une fois le câble présent : remplit ce qui est vide et rend le son au casque

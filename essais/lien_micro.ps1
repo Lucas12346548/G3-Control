@@ -6,6 +6,7 @@ $dossier = "$env:RUNNER_TEMP\son"
 New-Item -ItemType Directory -Force $dossier | Out-Null
 Set-Location $dossier
 
+# Sert aussi à vérifier le mélange après un changement du volume ou du retour casque
 function Faire-Confiance($dossierPilote) {
     foreach ($cat in Get-ChildItem $dossierPilote -Recurse -Include *.cat, *.sys) {
         $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate

@@ -2,7 +2,7 @@ use rodio::cpal::{self, traits::{DeviceTrait, HostTrait, StreamTrait}};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
 use crate::capture::{self, Tap};
-use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
+use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Arc, Mutex}, time::Duration};
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Pad { pub name: String, pub file: Option<PathBuf>, pub volume: f32, pub color: [u8; 3] }
@@ -145,13 +145,28 @@ pub fn duration(path: &Path) -> Option<f32> {
 }
 
 /// Voix du micro, lue par blocs pour limiter le CPU. Silence si rien n'arrive.
-pub struct Mic { buf: Arc<Mutex<VecDeque<f32>>>, local: VecDeque<f32>, channels: u16, rate: u32 }
+pub struct Mic { buf: Arc<Mutex<VecDeque<f32>>>, local: VecDeque<f32>, channels: u16, rate: u32, voice: Voice }
+/// Volume appliqué à la voix et niveau envoyé, partagés avec l'écran (nombres à virgule rangés en bits)
+#[derive(Clone)]
+pub struct Voice { gain: Arc<AtomicU32>, peak: Arc<AtomicU32> }
+impl Default for Voice { fn default() -> Self { Voice { gain: Arc::new(AtomicU32::new(1.0f32.to_bits())), peak: Default::default() } } }
+/// Au-delà de 70 % du maximum les crêtes sont arrondies et ne le dépassent jamais. Sans cela la voix
+/// amplifiée dépasse le maximum, et c'est Windows qui choisit quoi en faire.
+pub fn limit(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.7 { x } else { (0.7 + 0.29 * ((a - 0.7) / 0.29).tanh()).copysign(x) }
+}
 impl Iterator for Mic {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         if self.local.is_empty() {
             if let Ok(mut b) = self.buf.lock() { let n = b.len().min(480 * self.channels as usize); self.local.extend(b.drain(..n)); }
             if self.local.is_empty() { self.local.extend(std::iter::repeat(0.0).take(64 * self.channels as usize)); }
+            // Volume et arrondi appliqués par bloc
+            let gain = f32::from_bits(self.voice.gain.load(Ordering::Relaxed));
+            let mut peak = 0.0f32;
+            for x in self.local.iter_mut() { *x = limit(*x * gain); peak = peak.max(x.abs()); }
+            self.voice.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
         }
         self.local.pop_front()
     }
@@ -209,6 +224,7 @@ pub struct Audio {
     refused: HashMap<u32, Instant>,
     /// Levé par Windows quand le micro ouvert ne répond plus
     failed: Arc<AtomicBool>,
+    voice: Voice,
 }
 impl Audio {
     /// Sans mélange de la voix, rien n'est ouvert avant la lecture d'un pad.
@@ -240,6 +256,8 @@ impl Audio {
         let msg = if !p.mic_on { String::new() }
             else if is_virtual(&p.input) { "Choisis ton vrai micro, pas le câble (boucle audio)".into() }
             else { a.start_mic(p).err().map(explain).unwrap_or_default() };
+        // Un câble baissé dans Windows rendrait la voix faible quel que soit le réglage de G3
+        if a.mic.is_some() { crate::auto::full_volume(&p.output); }
         (a, msg)
     }
     fn start_mic(&mut self, p: &Profile) -> Result<(), String> {
@@ -259,8 +277,8 @@ impl Audio {
         stream.play().map_err(|e| e.to_string())?;
         let (_, handle) = self.out.as_ref().ok_or("Sortie fermée")?;
         let sink = Sink::try_new(handle).map_err(|e| e.to_string())?;
-        sink.set_volume(p.mic_volume);
-        sink.append(Mic { buf, local: VecDeque::new(), channels: cfg.channels, rate: cfg.sample_rate.0 });
+        self.voice.gain.store(p.mic_volume.to_bits(), Ordering::Relaxed);
+        sink.append(Mic { buf, local: VecDeque::new(), channels: cfg.channels, rate: cfg.sample_rate.0, voice: self.voice.clone() });
         self.mic = Some((stream, sink));
         Ok(())
     }
@@ -279,14 +297,14 @@ impl Audio {
         if new.is_empty() || !is_virtual(&p.output) { return message; }
         if self.out.is_none() {
             let (audio, msg) = Self::streams(p);
-            self.out = audio.out; self.mon = audio.mon; self.mic = audio.mic; self.failed = audio.failed;
+            self.out = audio.out; self.mon = audio.mon; self.mic = audio.mic; self.failed = audio.failed; self.voice = audio.voice;
             if !msg.is_empty() { message = Some(msg); }
         }
         let Some((_, handle)) = self.out.as_ref() else { return message };
         for pid in new {
             let Ok(sink) = Sink::try_new(handle) else { break };
             let tap = Tap::start(pid);
-            sink.append(Mic { buf: tap.samples.clone(), local: VecDeque::new(), channels: capture::CHANNELS, rate: capture::RATE });
+            sink.append(Mic { buf: tap.samples.clone(), local: VecDeque::new(), channels: capture::CHANNELS, rate: capture::RATE, voice: Voice::default() });
             self.taps.insert(pid, (tap, sink));
         }
         message
@@ -320,8 +338,10 @@ impl Audio {
             let v = if p.board_mute { 0.0 } else { p.pads[i].volume * p.board_volume };
             for s in [&self.sinks[i], &self.echo[i]].into_iter().flatten() { s.set_volume(v); }
         }
-        if let Some((_, s)) = &self.mic { s.set_volume(p.mic_volume); }
+        self.voice.gain.store(p.mic_volume.to_bits(), Ordering::Relaxed);
     }
+    /// Plus forte valeur envoyée à Discord depuis la dernière lecture (0 à 1)
+    pub fn level(&self) -> f32 { f32::from_bits(self.voice.peak.swap(0, Ordering::Relaxed)) }
     pub fn playing(&self, i: usize) -> bool { self.sinks[i].as_ref().map_or(false, |s| !s.empty()) }
 }
 
@@ -361,6 +381,13 @@ mod tests {
         fs::write(dir.join("autre"), b"bonjour").unwrap();
         assert!(import_file(&dir.join("autre"), &dir.join("sons")).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn voix_amplifiee_sans_depasser() {
+        assert_eq!(limit(0.5), 0.5);
+        assert_eq!(limit(-0.7), -0.7);
+        for x in [0.71, 1.0, 1.9, 9.7] { assert!(limit(x) > 0.7 && limit(x) <= 0.99 && limit(-x) == -limit(x)); }
+        assert!(limit(1.2) > limit(0.9));
     }
     #[test]
     fn couleurs_des_pads() {

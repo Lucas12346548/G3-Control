@@ -1,0 +1,76 @@
+# Volume du micro et reconnaissance de Discord, sur un vrai Windows avec deux cartes son virtuelles.
+# Le câble sert de faux micro, une sortie Voicemeeter reçoit ce que G3 envoie.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$dossier = "$env:RUNNER_TEMP\micro"
+New-Item -ItemType Directory -Force $dossier | Out-Null
+$racine = $env:GITHUB_WORKSPACE
+Set-Location $dossier
+
+function Faire-Confiance($d) {
+    foreach ($f in Get-ChildItem $d -Recurse -Include *.cat, *.sys) {
+        $cert = (Get-AuthenticodeSignature $f.FullName).SignerCertificate
+        if ($cert) { $m = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $m.Open('ReadWrite'); $m.Add($cert); $m.Close() }
+    }
+}
+Start-Service audiosrv -ErrorAction SilentlyContinue
+foreach ($base in 'HKLM:', 'HKCU:') { foreach ($sous in 'microphone', 'microphone\NonPackaged') {
+    $cle = "$base\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$sous"
+    New-Item -Path $cle -Force | Out-Null; Set-ItemProperty -Path $cle -Name Value -Value Allow
+} }
+foreach ($carte in @(@('cable', 'VBCABLE_Driver_Pack46', 'VBCABLE_Setup_x64.exe'), @('vm', 'VoicemeeterSetup_v1134', '*setup*.exe'))) {
+    $nom, $zip, $setup = $carte
+    curl.exe -sS -L --fail -o "$nom.zip" "https://download.vb-audio.com/Download_CABLE/$zip.zip"
+    Expand-Archive "$nom.zip" $nom -Force
+    Faire-Confiance $nom
+    $exe = Get-ChildItem $nom -Recurse -Filter $setup | Select-Object -First 1
+    $p = Start-Process $exe.FullName -ArgumentList '-i', '-h' -WorkingDirectory $exe.DirectoryName -PassThru
+    if (-not $p.WaitForExit(150000)) { throw "installation de $nom sans réponse" }
+}
+Restart-Service audiosrv -Force
+Start-Sleep 10
+
+$son = "$racine\nouveau\son.exe"
+$g3 = "$racine\nouveau\g3control.exe"
+$reglages = "$env:APPDATA\g3control"
+
+function Lancer($volume, $arguments) {
+    Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 2
+    Remove-Item $reglages -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $reglages | Out-Null
+    $profil = @{ welcome = $false; discord_auto = $false; auto_done = $true; mic_on = $true; monitor_on = $false; mic_volume = $volume
+        input = 'CABLE Output (VB-Audio Virtual Cable)'; output = 'Speakers (VB-Audio Voicemeeter VAIO)' } | ConvertTo-Json
+    [IO.File]::WriteAllText("$reglages\profile.json", $profil)
+    if ($arguments) { Start-Process $g3 -ArgumentList $arguments | Out-Null } else { Start-Process $g3 | Out-Null }
+    Start-Sleep 6
+}
+function Mesurer($volume) {
+    Lancer $volume '--background'
+    $ecoute = Start-Process $son -ArgumentList 'boucle', '"Voicemeeter VAIO"', '34' -PassThru -NoNewWindow -RedirectStandardOutput ecoute.txt
+    $joue = Start-Process $son -ArgumentList 'jouer', '"Speakers (VB-Audio Virtual Cable)"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
+    $joue.WaitForExit(); $ecoute.WaitForExit()
+    $niveaux = @{}
+    foreach ($l in Get-Content ecoute.txt) { Write-Host $l; if ($l -match '^seconde\s+(\d+) : ([\d.,]+)') { $niveaux[[int]$Matches[1]] = [double]($Matches[2] -replace ',', '.') } }
+    return @(@(3, 4, 5), @(11, 12, 13), @(19, 20, 21), @(27, 28, 29) | ForEach-Object { ($_ | ForEach-Object { $niveaux[$_] } | Measure-Object -Average).Average })
+}
+$normal = Mesurer 1.0
+$fort = Mesurer 9.7
+$f = { param($n) ($n | ForEach-Object { '{0:N3}' -f $_ }) -join '  ' }
+Write-Host "RESULTAT micro à 100 % (voix forte, faible, coupée, forte) : $(& $f $normal)"
+Write-Host "RESULTAT micro à 970 % (voix forte, faible, coupée, forte) : $(& $f $fort)"
+
+# Un faux Discord enregistre le câble, puis un micro directement : G3 doit faire la différence
+Copy-Item $son Discord.exe -Force
+foreach ($cas in @(@('"CABLE Output"', 'le câble'), @('"Voicemeeter Out"', 'un micro directement'))) {
+    $entree, $attendu = $cas
+    Lancer 1.0 $null
+    $d = Start-Process ./Discord.exe -ArgumentList 'ecouter', $entree, '14' -PassThru -NoNewWindow -RedirectStandardOutput discord.txt
+    Start-Sleep 10
+    $journal = Get-Content "$reglages\journal_hid.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -like 'Discord*' }
+    Write-Host "RESULTAT faux Discord sur $entree : $($journal -join ' puis ')"
+    $d.WaitForExit()
+    if (-not ($journal -match $attendu)) { throw "G3 n'a pas vu que Discord enregistre $attendu" }
+}
+Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
+if ($fort[1] -lt $normal[1] * 4) { throw 'à 970 % la voix faible n''est pas nettement plus forte' }

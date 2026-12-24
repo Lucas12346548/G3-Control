@@ -1,0 +1,45 @@
+# Vérifie sur un vrai Windows que le volume du micro est appliqué et que G3 voit où Discord enregistre.
+name: Essai volume micro
+
+on:
+  push:
+    branches: [main]
+    paths: ['essais/micro.ps1', '.github/workflows/essai-micro.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+          # Pour l'essai seulement : le câble sert de micro, la machine n'en a aucun vrai
+          sed -i 's/^pub fn is_virtual(n: &str) -> bool {$/&\n    if n.starts_with("CABLE Output") { return false; }/' g3control/src/sound.rs
+          grep -c 'starts_with("CABLE Output") { return false' g3control/src/sound.rs
+          sh g3control/build.sh
+          x86_64-w64-mingw32-gcc -static -s -O2 -municode -o essais/son.exe essais/son.c -lole32 -luuid -lksuser
+          mkdir sortie && cp g3control/target/x86_64-pc-windows-gnu/release/g3control.exe essais/son.exe sortie/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nouveau
+          path: sortie
+
+  essayer:
+    needs: compiler
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nouveau
+          path: nouveau
+      - name: Volume du micro et Discord
+        shell: pwsh
+        run: ./essais/micro.ps1

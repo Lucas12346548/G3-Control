@@ -1,6 +1,7 @@
 /* Outil d'essai du bouton « lien » : joue un son sur une sortie, ou mesure ce qui arrive sur une entrée.
    son jouer <partie du nom>            440 Hz, volume de l'application 100 %, 25 %, muet, 100 % (8 s chacun)
-   son ecouter <partie du nom> <sec>    niveau reçu, une ligne par seconde */
+   son ecouter <partie du nom> <sec>    niveau reçu, une ligne par seconde
+   son boucle <partie du nom> <sec>     pareil, sur ce qui est joué vers une sortie */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -37,12 +38,13 @@ int wmain(int argc, wchar_t **argv) {
     CHECK(CoInitializeEx(0, COINIT_MULTITHREADED));
     int play = argc > 2 && !wcscmp(argv[1], L"jouer");
     if (argc < 3) return 2;
-    IMMDevice *d = device(play ? eRender : eCapture, argv[2]);
+    int loop = !wcscmp(argv[1], L"boucle");
+    IMMDevice *d = device(play || loop ? eRender : eCapture, argv[2]);
     if (!d) { printf("périphérique introuvable\n"); return 1; }
     IAudioClient *client;
     CHECK(IMMDevice_Activate(d, &IID_IAudioClient, CLSCTX_ALL, 0, (void **)&client));
     WAVEFORMATEX f = { 3, 2, 48000, 48000 * 8, 8, 32, 0 };   /* virgule flottante 32 bits */
-    CHECK(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10000000, 0, &f, 0));
+    CHECK(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, (loop ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0) | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 10000000, 0, &f, 0));
     UINT32 size; CHECK(IAudioClient_GetBufferSize(client, &size));
     DWORD start = GetTickCount();
     if (play) {

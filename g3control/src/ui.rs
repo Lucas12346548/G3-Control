@@ -653,8 +653,12 @@ fn discord_state(ui: &mut Ui, s: &Shared, view: &mut View) {
         (WARN, "Aucun câble virtuel détecté. Discord ne peut pas recevoir les sons.")
     } else if !is_virtual(&p.output) {
         (WARN, "Cette destination n'est pas un câble virtuel. Discord ne recevra rien.")
+    } else if s.discord == Some(false) {
+        (WARN, "Discord écoute ton micro directement : le volume de G3 ne sert à rien. Dans Discord, choisis CABLE Output.")
+    } else if s.discord == Some(true) {
+        (th().accent, "Discord écoute bien G3. Coupe le gain automatique et la suppression du bruit dans Discord.")
     } else if p.wired {
-        (th().accent, "Tout est prêt. Dans Discord, laisse le micro sur Par défaut et coupe la suppression du bruit.")
+        (th().accent, "Tout est prêt. Dans Discord, laisse le micro sur Par défaut et coupe le gain automatique.")
     } else if p.discord_auto && !view.auto {
         (WARN, "Coche Démarrer avec Windows dans Paramètres pour le réglage automatique.")
     } else {
@@ -734,6 +738,7 @@ fn soundboard(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>,
             if flow_button(ui, "Actualiser les périphériques", "Chercher à nouveau les sorties et les micros") { view.outputs = names(false); view.inputs = names(true); use_cable(p, &view.outputs); re = true; }
         });
         section(&mut c[1], "Son", |ui| {
+            let voice = s.voice;
             let p = &mut s.p;
             let w = ui.available_width();
             small(ui, "Volume soundboard");
@@ -741,6 +746,11 @@ fn soundboard(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>,
             // Jusqu'à dix fois la voix : au-delà de 100 % elle peut saturer
             small(ui, "Volume micro (ce que Discord entend)");
             if bar(ui, percent(&mut p.mic_volume, 10.0), w).changed() { cmds.push(Cmd::Volumes); }
+            // Niveau réellement envoyé : plein, la voix est au maximum
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 6.0), Sense::hover());
+            ui.painter().rect_filled(r, 3.0, th().btn);
+            if voice > 0.0 { ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * voice.min(1.0), r.height())), 3.0, if voice > 0.9 { WARN } else { th().accent }); }
+            resp.on_hover_text("Ce que Discord reçoit de ta voix en ce moment");
             divider(ui);
             ui.columns(2, |c| {
                 re |= toggle(&mut c[0], &mut p.mic_on, "Mélanger ma voix", "Envoie ta voix avec les sons");
