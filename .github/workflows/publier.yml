@@ -113,7 +113,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Aucune version ne sort avec une détection sur VirusTotal.
+  # Aucune version ne sort avec un virus reconnu par VirusTotal.
   virustotal:
     needs: [nouvelle, installateur]
     if: needs.nouvelle.outputs.version != ''

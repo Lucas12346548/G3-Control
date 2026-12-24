@@ -1,5 +1,6 @@
 # Fait analyser chaque nouvelle version par VirusTotal AVANT de la publier.
-# Une seule détection, ou une analyse impossible, bloque la publication.
+# Un virus reconnu, 8 antivirus d'un coup ou une analyse impossible bloquent la publication.
+# Les alertes d'IA sont affichées mais ne bloquent pas.
 # Le résultat va dans "Deployments" à droite du dépôt, dans la carte du README et dans les notes de la version.
 # Secret VT_API_KEY : la clé d'un compte VirusTotal gratuit.
 name: VirusTotal
