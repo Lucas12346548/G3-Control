@@ -1,19 +1,20 @@
 use rodio::cpal::{self, traits::{DeviceTrait, HostTrait, StreamTrait}};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
+use crate::capture::{self, Tap};
+use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Pad { pub name: String, pub file: Option<PathBuf>, pub volume: f32, pub color: [u8; 3] }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
-pub struct Profile { pub pads: [Pad; 4], pub output: String, pub input: String, pub mic_volume: f32, pub mic_on: bool, pub assign: [Vec<String>; 4], pub brightness: u8, pub ring: u8, pub color: u8, pub monitor: bool, pub noise: u8, pub live: u8, pub personal: u8, pub chat: u8, pub muted: u8, pub unmuted: u8, pub keys_white: bool, pub keys: [u8; 4], pub mutes: [bool; 4], pub quit_on_close: bool, pub monitor_dev: String, pub monitor_on: bool, pub board_volume: f32, pub board_mute: bool, pub mute_light: bool, pub reduce_motion: bool, pub discord_auto: bool, pub wired: bool, pub auto_done: bool, pub paths: std::collections::BTreeMap<String, String> }
+pub struct Profile { pub pads: [Pad; 4], pub output: String, pub input: String, pub mic_volume: f32, pub mic_on: bool, pub assign: [Vec<String>; 4], pub brightness: u8, pub ring: u8, pub color: u8, pub monitor: bool, pub noise: u8, pub live: u8, pub personal: u8, pub chat: u8, pub muted: u8, pub unmuted: u8, pub keys_white: bool, pub keys: [u8; 4], pub mutes: [bool; 4], pub quit_on_close: bool, pub to_mic: [bool; 4], pub monitor_dev: String, pub monitor_on: bool, pub board_volume: f32, pub board_mute: bool, pub mute_light: bool, pub reduce_motion: bool, pub discord_auto: bool, pub wired: bool, pub auto_done: bool, pub paths: std::collections::BTreeMap<String, String> }
 
 impl Default for Profile {
     fn default() -> Self {
         let pads = std::array::from_fn(|i| Pad { name: format!("Pad {}", i + 1), file: None, volume: 0.8, color: PAD_UNSET });
-        Self { pads, output: String::new(), input: String::new(), mic_volume: 1.0, mic_on: false, assign: Default::default(), brightness: 40, ring: 2, color: 0, monitor: false, noise: 0, live: 1, personal: 7, chat: 2, muted: 6, unmuted: 7, keys_white: false, keys: [1, 2, 3, 4], mutes: [false; 4], quit_on_close: false, monitor_dev: String::new(), monitor_on: true, board_volume: 1.0, board_mute: false, mute_light: true, reduce_motion: false, discord_auto: true, wired: false, auto_done: false, paths: Default::default() }
+        Self { pads, output: String::new(), input: String::new(), mic_volume: 1.0, mic_on: false, assign: Default::default(), brightness: 40, ring: 2, color: 0, monitor: false, noise: 0, live: 1, personal: 7, chat: 2, muted: 6, unmuted: 7, keys_white: false, keys: [1, 2, 3, 4], mutes: [false; 4], quit_on_close: false, to_mic: [false; 4], monitor_dev: String::new(), monitor_on: true, board_volume: 1.0, board_mute: false, mute_light: true, reduce_motion: false, discord_auto: true, wired: false, auto_done: false, paths: Default::default() }
     }
 }
 
@@ -202,6 +203,10 @@ pub struct Audio {
     pub echo: [Option<Sink>; 4],
     mon: Option<(OutputStream, OutputStreamHandle)>,
     pub mic: Option<(cpal::Stream, Sink)>,
+    /// Applications envoyées dans le micro, par numéro de processus
+    pub taps: HashMap<u32, (Tap, Sink)>,
+    /// Écoutes refusées par Windows : pas de nouvel essai avant 30 secondes
+    refused: HashMap<u32, Instant>,
     /// Levé par Windows quand le micro ouvert ne répond plus
     failed: Arc<AtomicBool>,
 }
@@ -218,7 +223,7 @@ impl Audio {
     pub fn release_if_idle(&mut self, p: &Profile) {
         // Un son terminé est libéré tout de suite
         for s in self.sinks.iter_mut().chain(self.echo.iter_mut()) { if s.as_ref().map_or(false, |s| s.empty()) { *s = None; } }
-        if !p.mic_on && self.out.is_some() && !self.busy() { *self = Audio::default(); }
+        if !p.mic_on && self.out.is_some() && !self.busy() && self.taps.is_empty() { *self = Audio::default(); }
     }
     /// Un son est en train de jouer
     pub fn busy(&self) -> bool { self.sinks.iter().chain(self.echo.iter()).flatten().any(|s| !s.empty()) }
@@ -259,6 +264,33 @@ impl Audio {
         sink.append(Mic { buf, local: VecDeque::new(), channels: cfg.channels, rate: cfg.sample_rate.0 });
         self.mic = Some((stream, sink));
         Ok(())
+    }
+    /// Fait correspondre les écoutes aux processus voulus. Rend un message en cas de refus.
+    pub fn share(&mut self, p: &Profile, wanted: &HashSet<u32>) -> Option<String> {
+        self.taps.retain(|pid, _| wanted.contains(pid));
+        let mut message = None;
+        let broken: Vec<u32> = self.taps.iter().filter(|(_, t)| t.0.broken()).map(|(pid, _)| *pid).collect();
+        for pid in broken {
+            self.taps.remove(&pid);
+            self.refused.insert(pid, Instant::now());
+            message = Some("Windows refuse de donner le son de cette appli (Windows 10 version 2004 au minimum)".to_string());
+        }
+        self.refused.retain(|_, t| t.elapsed() < Duration::from_secs(30));
+        let new: Vec<u32> = wanted.iter().copied().filter(|pid| !self.taps.contains_key(pid) && !self.refused.contains_key(pid)).collect();
+        if new.is_empty() || !is_virtual(&p.output) { return message; }
+        if self.out.is_none() {
+            let (audio, msg) = Self::streams(p);
+            self.out = audio.out; self.mon = audio.mon; self.mic = audio.mic; self.failed = audio.failed;
+            if !msg.is_empty() { message = Some(msg); }
+        }
+        let Some((_, handle)) = self.out.as_ref() else { return message };
+        for pid in new {
+            let Ok(sink) = Sink::try_new(handle) else { break };
+            let tap = Tap::start(pid);
+            sink.append(Mic { buf: tap.samples.clone(), local: VecDeque::new(), channels: capture::CHANNELS, rate: capture::RATE });
+            self.taps.insert(pid, (tap, sink));
+        }
+        message
     }
     pub fn play(&mut self, i: usize, p: &Profile) -> Result<(), String> {
         if self.out.is_none() { let (a, msg) = Self::streams(p); *self = a; if self.out.is_none() { return Err(msg); } }

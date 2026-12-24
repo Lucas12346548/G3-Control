@@ -31,7 +31,7 @@ pub struct Shared {
     pub cpu: f32,
     pub ram: f32,
 }
-pub enum Cmd { Level(usize, u8), Mute(usize), Assigned(usize), Release(usize, String), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
+pub enum Cmd { Level(usize, u8), Mute(usize), ToMic(usize), Assigned(usize), Release(usize, String), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
 
 // Protocole HID de la G3, tel que documenté par le projet KallePears/G3Mixer
 fn frame(cmd: u8, addr: u16, value: Option<u16>) -> [u8; 65] {
@@ -297,6 +297,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     let (mut last_cpu, mut last_measure) = (usage().0, Instant::now());
     let (mut saved, mut last_save, mut last_audio) = (None::<Profile>, Instant::now(), Instant::now());
     let mut next_trim = Instant::now() + Duration::from_secs(5);
+    let (mut heard_before, mut tapped, mut last_roots) = (HashSet::new(), HashSet::new(), Instant::now());
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let (mut audio, msg) = {
         let mut s = shared.lock().unwrap();
@@ -377,8 +378,24 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 Cmd::Mute(i) => { s.p.mutes[i] = !s.p.mutes[i]; apply[i] = true;
                     if let Some(d) = &dev { mute_leds(d, &s.p, &mut sent_led); } }
                 Cmd::Assigned(i) => { apply[i] = true; seen[i] = None; seen_mute[i] = None; last_scan = None; }
+                // Le son de la piste part (ou ne part plus) dans le micro
+                Cmd::ToMic(i) => {
+                    let on = !s.p.to_mic[i];
+                    if on && !is_virtual(&s.p.output) { s.msg = "Il faut le câble virtuel : va dans la page Soundboard".into(); continue; }
+                    s.p.to_mic[i] = on;
+                    s.msg = if on { format!("Piste {} envoyée dans ton micro. Coupe la suppression du bruit dans Discord.", i + 1) } else { format!("Piste {} retirée de ton micro", i + 1) };
+                    // Les amis doivent aussi entendre la voix : le mélange est activé
+                    if on && !s.p.mic_on && !s.p.input.is_empty() {
+                        s.p.mic_on = true;
+                        drop(std::mem::take(&mut audio));
+                        let r = Audio::open(&s.p); audio = r.0;
+                        if !r.1.is_empty() { s.msg = r.1; }
+                        crate::auto::sync(&mut s.p, audio.mic.is_some());
+                    }
+                }
                 // Retiré d'une piste coupée : on rend le son, sinon le micro resterait muet sans bouton
                 Cmd::Release(t, name) => {
+                    if s.p.assign[t].is_empty() { s.p.to_mic[t] = false; }
                     if s.p.mutes[t] { for (n, target) in &targets { if *n == name { unsafe { target.unmute() } } } }
                     if s.p.assign[t].is_empty() && s.p.mutes[t] { s.p.mutes[t] = false; if let Some(d) = &dev { mute_leds(d, &s.p, &mut sent_led); } }
                     seen_mute[t] = None;
@@ -462,6 +479,18 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         if last_sync.elapsed() > Duration::from_millis(if shown { 100 } else { 300 }) {
             last_sync = Instant::now();
             let mut s = shared.lock().unwrap();
+            // Processus des pistes envoyées dans le micro ; « Volume principal » veut dire
+            // tout sauf Discord, sinon les amis s'entendraient eux-mêmes
+            let mut heard: HashSet<u32> = HashSet::new();
+            for i in (0..4).filter(|&i| s.p.to_mic[i]) {
+                let all = s.p.assign[i].iter().any(|a| a == MASTER);
+                heard.extend(cache.seen.iter().filter(|(name, _)| s.p.assign[i].contains(name) || (all && !name.to_lowercase().contains("discord"))).map(|(_, pid)| *pid));
+            }
+            if heard != heard_before || last_roots.elapsed() > Duration::from_secs(10) {
+                (tapped, last_roots) = (if heard.is_empty() { HashSet::new() } else { crate::capture::roots(&heard) }, Instant::now());
+                heard_before = heard;
+            }
+            if let Some(msg) = audio.share(&s.p, &tapped) { s.msg = msg; changed = true; }
             for i in 0..4 {
                 let first = targets.iter().find(|t| s.p.assign[i].contains(&t.0)).map(|t| &t.1);
                 // Volume changé dans Windows : l'écran et les LED suivent
@@ -520,7 +549,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         drop(s);
         if (changed || meters) && shown { wake(); }
         // Fenêtre ouverte ou son en cours : on attend. Ensuite, 3 secondes après, puis toutes les 30.
-        if shown || playing.iter().any(|&p| p) {
+        if shown || playing.iter().any(|&p| p) || !audio.taps.is_empty() {
             next_trim = Instant::now() + Duration::from_secs(3);
         } else if Instant::now() >= next_trim {
             trim_memory();

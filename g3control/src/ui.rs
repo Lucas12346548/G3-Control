@@ -97,7 +97,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 // ---------------------------------------------------------------- icônes dessinées
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Home, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones }
+pub enum Icon { Link, Home, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color32) {
     let at = |x: f32, y: f32| pos2(c.x + x * s, c.y + y * s);
@@ -129,6 +129,18 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color3
             p.line_segment([at(0.0, 0.27), at(0.0, 0.44)], w);
             if icon == Icon::MicOff { p.line_segment([at(-0.42, -0.42), at(0.42, 0.42)], Stroke::new(w.width * 1.3, color)); }
         }
+        // Deux maillons en biais
+        Icon::Link => for side in [-1.0_f32, 1.0] {
+            let tilt = -PI / 4.0;
+            let pts: Vec<_> = (0..16).map(|k| {
+                // moitié avant puis moitié arrière d'un maillon allongé
+                let (end, a) = if k < 8 { (0.11, -PI / 2.0 + PI * k as f32 / 7.0) } else { (-0.11, PI / 2.0 + PI * (k - 8) as f32 / 7.0) };
+                let (x, y) = (end + 0.17 * a.cos(), 0.17 * a.sin());
+                let shift = 0.17 * side;
+                at((x + shift) * tilt.cos() - y * tilt.sin(), (x + shift) * tilt.sin() + y * tilt.cos())
+            }).collect();
+            p.add(Shape::closed_line(pts, w));
+        },
         Icon::Plus => { p.line_segment([at(-0.35, 0.0), at(0.35, 0.0)], w); p.line_segment([at(0.0, -0.35), at(0.0, 0.35)], w); }
         Icon::Stop => { p.rect_filled(rect(-0.28, -0.28, 0.28, 0.28), 2.0, color); }
         Icon::Speaker => {
@@ -328,7 +340,19 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
         if resp.on_hover_text(format!("{}\nClique pour changer", apps.join(", "))).clicked() { assets.picker = Some(i); }
     }
 
-    let mute_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 38.0), pos2(inner.right(), inner.bottom()));
+    // Le bouton "lien" envoie le son de la piste dans le micro ; une piste de micros seuls n'en a pas besoin
+    let shareable = apps.iter().any(|a| !is_mic(a));
+    let link = if shareable { 42.0 } else { 0.0 };
+    let mute_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 38.0), pos2(inner.right() - link, inner.bottom()));
+    if shareable {
+        let r = Rect::from_min_max(pos2(inner.right() - 36.0, mute_rect.top()), inner.right_bottom());
+        let on = s.p.to_mic[i];
+        let tip = if on { format!("Le son de la piste {} part dans ton micro. Clique pour arrêter.", i + 1) }
+            else if apps.iter().any(|a| a.to_lowercase().contains("discord")) { "Envoyer le son de cette piste dans ton micro. Attention : avec Discord, tes amis vont s'entendre.".into() }
+            else if apps.iter().any(|a| a == engine::MASTER) { "Envoyer tout le son du PC dans ton micro, sauf Discord".into() }
+            else { format!("Envoyer le son de la piste {} dans ton micro", i + 1) };
+        if button(ui, r, Id::new(("tomic", i)), if on { ACCENT } else { BTN }, Some(Icon::Link), "", if on { Color32::WHITE } else { TEXT }).on_hover_text(tip).clicked() { cmds.push(Cmd::ToMic(i)); }
+    }
     let value_y = mute_rect.top() - 18.0;
     let fader_rect = Rect::from_min_max(pos2(inner.left(), head.bottom() + 6.0), pos2(inner.right(), value_y - 16.0));
 

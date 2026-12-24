@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod auto;
 mod cable;
+mod capture;
 mod engine;
 mod icons;
 mod render;
