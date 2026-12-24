@@ -1,0 +1,63 @@
+# Mesure la mémoire privée de G3 Control sur un vrai Windows : version publiée puis version du dépôt.
+# Sans table ni périphérique audio sur la machine de GitHub : les valeurs d'un vrai PC diffèrent.
+name: Essai mémoire
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/essai-memoire.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+          sh g3control/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nouveau
+          path: g3control/target/x86_64-pc-windows-gnu/release/g3control.exe
+
+  mesurer:
+    needs: compiler
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nouveau
+          path: nouveau
+      - name: Mesurer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo ${{ github.repository }} --pattern MAONO_G3_Control_Setup.exe
+          $p = Start-Process ./MAONO_G3_Control_Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          $p.WaitForExit()
+          Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
+          $publie = Get-ChildItem "$env:ProgramFiles","${env:ProgramFiles(x86)}","$env:LOCALAPPDATA\Programs" -Recurse -Filter g3control.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $publie) { throw 'g3control.exe introuvable après installation' }
+          function Mo($id) {
+            $c = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$id"
+            [math]::Round($c.WorkingSetPrivate / 1MB, 1)
+          }
+          foreach ($cas in @(@('publiée', $publie.FullName), @('nouvelle', (Resolve-Path nouveau/g3control.exe).Path))) {
+            $nom, $exe = $cas
+            $p = Start-Process $exe -ArgumentList '--background' -PassThru
+            foreach ($t in 1..6) { Start-Sleep 20; Write-Host "version $nom, sans fenêtre, $($t*20) s : $(Mo $p.Id) Mo" }
+            Stop-Process -Id $p.Id -Force; Start-Sleep 3
+            $p = Start-Process $exe -PassThru
+            Start-Sleep 20; $p.Refresh(); Write-Host "version $nom, fenêtre ouverte : $(Mo $p.Id) Mo"
+            Write-Host "fermeture demandée : $($p.CloseMainWindow())"
+            foreach ($t in 1..4) { Start-Sleep 20; if ($p.HasExited) { Write-Host 'le programme s''est arrêté'; break }; Write-Host "version $nom, fenêtre fermée, $($t*20) s : $(Mo $p.Id) Mo" }
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 3
+          }

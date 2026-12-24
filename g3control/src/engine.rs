@@ -258,6 +258,16 @@ unsafe fn private_bytes() -> Option<usize> {
     // bit 8 : page partagée avec d'autres programmes
     Some(pages[1..=count].iter().filter(|p| **p & 0x100 == 0).count() * 4096)
 }
+/// Fenêtre fermée : Windows reprend les pages qui ne servent pas, comme dans Zonshot.
+/// Celles dont le logiciel a encore besoin reviennent toutes seules.
+fn trim_memory() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    use windows::Win32::System::Threading::SetProcessWorkingSetSize;
+    unsafe {
+        if let Ok(h) = GetProcessHeap() { HeapCompact(h, HEAP_FLAGS(0)); }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
 /// Temps CPU consommé (secondes) et mémoire du programme (Mo)
 fn usage() -> (f32, f32) {
     unsafe {
@@ -286,6 +296,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     let mut seen_mute: [Option<bool>; 4] = [None; 4];
     let (mut last_cpu, mut last_measure) = (usage().0, Instant::now());
     let (mut saved, mut last_save, mut last_audio) = (None::<Profile>, Instant::now(), Instant::now());
+    let mut next_trim = Instant::now() + Duration::from_secs(5);
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let (mut audio, msg) = {
         let mut s = shared.lock().unwrap();
@@ -508,6 +519,13 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         s.connected = dev.is_some();
         drop(s);
         if (changed || meters) && shown { wake(); }
+        // Fenêtre ouverte ou son en cours : on attend. Ensuite, 3 secondes après, puis toutes les 30.
+        if shown || playing.iter().any(|&p| p) {
+            next_trim = Instant::now() + Duration::from_secs(3);
+        } else if Instant::now() >= next_trim {
+            trim_memory();
+            next_trim = Instant::now() + Duration::from_secs(30);
+        }
         if last_measure.elapsed() > Duration::from_secs(10) {
             let (cpu_time, ram) = usage();
             let cores = thread::available_parallelism().map_or(1, |n| n.get()) as f32;
