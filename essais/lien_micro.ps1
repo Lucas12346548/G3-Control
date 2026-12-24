@@ -29,7 +29,7 @@ curl.exe -sS -L --fail -o scream.zip https://github.com/duncanthrax/scream/relea
 Expand-Archive scream.zip scream -Force
 Faire-Confiance scream
 $inf = Get-ChildItem scream -Recurse -Filter Scream.inf | Where-Object FullName -match 'x64' | Select-Object -First 1
-$devcon = Get-ChildItem scream -Recurse -Filter devcon*.exe | Where-Object Name -match '64' | Select-Object -First 1
+$devcon = Get-ChildItem scream -Recurse -Filter devcon-x64.exe | Select-Object -First 1
 & $devcon.FullName install $inf.FullName '*Scream'
 Restart-Service audiosrv -Force
 Start-Sleep 10
