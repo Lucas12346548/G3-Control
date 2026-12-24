@@ -102,7 +102,7 @@ Ils sont dans `%APPDATA%\g3control`. Le bouton "Ouvrir le dossier du journal" de
 
 ## Mises à jour
 
-Depuis la version 2.2, quand une nouvelle version sort, un bouton "Installer" apparaît dans le logiciel et dans le menu près de l'horloge. Le logiciel télécharge l'installateur, vérifie sa signature et son SHA-256, l'installe puis se rouvre. Tes réglages sont gardés.
+Depuis la version 2.3, quand une nouvelle version sort, un bouton "Installer" apparaît dans le logiciel et dans le menu près de l'horloge. Le logiciel télécharge l'installateur, vérifie sa signature et son SHA-256, l'installe puis se rouvre. Tes réglages sont gardés.
 
 Il cherche 20 secondes après son lancement, puis une fois par jour, sur GitHub, dans un processus à part. Cette fonction est active seulement dans les versions publiées avec la clé de signature. Les changements sont dans [CHANGEMENTS.md](CHANGEMENTS.md).
 
