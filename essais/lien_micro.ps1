@@ -49,7 +49,7 @@ function Mesurer([bool]$allume, [string]$piste) {
     [IO.File]::WriteAllText("$reglages\profile.json", $profil)
     Start-Process $g3 -ArgumentList '--background' | Out-Null
     Start-Sleep 4
-    $joue = Start-Process $son -ArgumentList 'jouer', '"VoiceMeeter Input"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
+    $joue = Start-Process $son -ArgumentList 'jouer', '"Voicemeeter VAIO"' -PassThru -NoNewWindow -RedirectStandardOutput joue.txt
     $lignes = & $son ecouter 'CABLE Output' 34
     $joue.WaitForExit()
     Get-Content joue.txt | Write-Host
