@@ -1,5 +1,13 @@
 # Changements
 
+## Version 3.2
+1. Page Soundboard refaite : trois cartes avec leur titre, des pads plus grands en couleur, des curseurs et des listes plus lisibles.
+2. Animations à ressort, comme sur iPhone : elles partent vite, se posent en douceur et suivent ta souris sans à-coup. Les vagues et les reflets sont retirés.
+3. Menu près de l'horloge : plus simple et sans les effets qui buguaient. La partie Lumières est retirée du menu, elle reste dans la page RGB.
+4. Le volume de ta voix est le même partout : la piste de ton micro affiche le même nombre que la page Soundboard.
+5. Les noms de sons trop longs tiennent sur une ligne.
+6. La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
+
 ## Version 3.1
 1. 17 nouveaux thèmes, 23 au total : Néon, Cyberpunk, Coucher de soleil, Lave, Océan, Aurore, Émeraude, Or, Galaxie, Matrix, Glace, Framboise, Vampire, Carbone, Lavande, Pêche et Ciel.
 2. Chaque thème a son en-tête en dégradé, ses boutons en dégradé et un fond avec des touches de lumière.

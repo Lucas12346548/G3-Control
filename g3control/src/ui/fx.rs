@@ -1,5 +1,5 @@
-//! Les effets : halos, vagues au clic, reflets, arrivées en cascade.
-//! Rien ne tourne au repos : un effet ne redemande une image que pendant sa durée.
+//! Les effets : ressorts façon Apple, halos et arrivées en cascade.
+//! Rien ne tourne au repos : une animation ne redemande une image que tant qu'elle bouge.
 use super::*;
 use egui::epaint::shape_transform::adjust_colors;
 use egui::layers::ShapeIdx;
@@ -14,11 +14,46 @@ thread_local! {
     static FRAME: Cell<(bool, f64, f64)> = Cell::new((false, 0.0, f64::MIN));
     /// Sens de l'arrivée : 1 depuis la droite, -1 depuis la gauche, 0 depuis le bas
     static SIDE: Cell<f32> = Cell::new(0.0);
+    static CALM: Cell<bool> = Cell::new(false);
 }
-pub fn begin(motion: bool, now: f64, start: f64, side: f32) { FRAME.with(|f| f.set((motion, now, start))); SIDE.with(|s| s.set(side)); }
+pub fn begin(motion: bool, now: f64, start: f64, side: f32) { FRAME.with(|f| f.set((motion, now, start))); SIDE.with(|s| s.set(side)); CALM.with(|c| c.set(false)); }
+/// Une image sans aucun effet, pour le menu près de l'horloge
+pub fn calm(now: f64) { begin(false, now, f64::MIN, 0.0); CALM.with(|c| c.set(true)); }
 pub fn motion() -> bool { FRAME.with(Cell::get).0 }
-/// Départ vif, arrivée douce
-pub fn ease(t: f32) -> f32 { let k = 1.0 - t.clamp(0.0, 1.0); 1.0 - k * k * k }
+/// Départ vif, arrivée très douce
+pub fn ease(t: f32) -> f32 { let k = 1.0 - t.clamp(0.0, 1.0); 1.0 - k * k * k * k }
+
+/// Ressort : la valeur file vers sa cible et se pose sans à-coup. Si la cible change en route,
+/// le mouvement repart de sa vitesse du moment. `response` : durée en secondes ; `damping` : 1 sans rebond.
+pub fn spring(ctx: &egui::Context, id: Id, target: f32, response: f32, damping: f32) -> f32 {
+    // Animations coupées (réglage de Windows ou de G3) : la valeur saute à sa place
+    if ctx.style().animation_time == 0.0 { ctx.data_mut(|d| d.remove::<(f32, f32, f64)>(id)); return target; }
+    let now = ctx.input(|x| x.time);
+    let (mut x, mut v, last) = ctx.data_mut(|d| d.get_temp::<(f32, f32, f64)>(id)).unwrap_or((target, 0.0, now));
+    if x != target || v != 0.0 {
+        // Après un long repos, ou une image lente, on avance d'un pas court au lieu de sauter
+        let mut left = ((now - last) as f32).clamp(0.0, 0.05);
+        let stiffness = TAU / response;
+        while left > 0.0 {
+            let h = left.min(1.0 / 240.0);
+            v += (stiffness * stiffness * (target - x) - 2.0 * damping * stiffness * v) * h;
+            x += v * h;
+            left -= h;
+        }
+        let close = 0.002 + 0.001 * target.abs();
+        if (x - target).abs() < close && v.abs() < close * 20.0 { x = target; v = 0.0; } else { ctx.request_repaint(); }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (x, v, now)));
+    x
+}
+/// Survol : réponse rapide, sans rebond
+pub fn hover(ctx: &egui::Context, id: Id, on: bool) -> f32 { spring(ctx, id, on as u8 as f32, 0.24, 1.0) }
+/// Interrupteur, sélection : glisse et se pose avec un très léger rebond
+pub fn flip(ctx: &egui::Context, id: Id, on: bool) -> f32 { spring(ctx, id, on as u8 as f32, 0.32, 0.82) }
+/// Appui : s'enfonce tout de suite, et revient en rebondissant au relâchement
+pub fn press(ctx: &egui::Context, id: Id, down: bool) -> f32 {
+    if down { spring(ctx, id, 1.0, 0.14, 1.0) } else { spring(ctx, id, 0.0, 0.34, 0.55) }
+}
 
 /// Arrivée du k-ième élément de la page : de 0 (invisible) à 1 (en place)
 pub fn enter(ctx: &egui::Context, k: usize) -> f32 {
@@ -73,7 +108,7 @@ fn dim(shape: &mut Shape, alpha: f32) {
 fn fade(c: Color32, alpha: f32) -> Color32 { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (alpha.clamp(0.0, 1.0) * 255.0) as u8) }
 /// Halo doux autour d'un rectangle arrondi
 pub fn glow(p: &egui::Painter, r: Rect, radius: f32, color: Color32, alpha: f32, size: f32) {
-    if alpha <= 0.01 || size < 1.0 { return; }
+    if alpha <= 0.01 || size < 1.0 || CALM.with(Cell::get) { return; }
     let radius = radius.max(1.0);
     let (inner, outer) = (outline(r, radius), outline(r.expand(size), radius + size));
     let n = inner.len().min(outer.len()) as u32;
@@ -96,71 +131,6 @@ pub fn spot(p: &egui::Painter, c: egui::Pos2, radius: f32, color: Color32, alpha
     for i in 0..N { let a = i as f32 / N as f32 * TAU; mesh.vertices.push(Vertex { pos: c + radius * vec2(a.cos(), a.sin()), uv: WHITE_UV, color: Color32::TRANSPARENT }); }
     for i in 0..N { mesh.indices.extend([0, 1 + i, 1 + (i + 1) % N]); }
     p.add(Shape::mesh(mesh));
-}
-
-/// Partie d'une forme convexe qui reste à l'intérieur d'une autre
-fn clip(mut shape: Vec<egui::Pos2>, window: &[egui::Pos2]) -> Vec<egui::Pos2> {
-    for i in 0..window.len() {
-        let (a, b) = (window[i], window[(i + 1) % window.len()]);
-        if a.distance_sq(b) < 0.01 { continue; }
-        let side = |q: egui::Pos2| (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
-        let input = std::mem::take(&mut shape);
-        for j in 0..input.len() {
-            let (from, to) = (input[j], input[(j + 1) % input.len()]);
-            let (s, t) = (side(from), side(to));
-            if s >= 0.0 { shape.push(from); }
-            if (s >= 0.0) != (t >= 0.0) { shape.push(from + (to - from) * (s / (s - t))); }
-        }
-        if shape.is_empty() { break; }
-    }
-    shape
-}
-
-/// Vague qui part du point cliqué et remplit le bouton
-pub fn ripple(ui: &Ui, resp: &Response, r: Rect, radius: f32, color: Color32) {
-    let (motion, now, _) = FRAME.with(Cell::get);
-    if !motion { return; }
-    let id = resp.id.with("ripple");
-    if resp.clicked() {
-        let at = resp.interact_pointer_pos().unwrap_or(r.center());
-        ui.ctx().data_mut(|d| d.insert_temp(id, (at, now)));
-    }
-    let Some((at, start)) = ui.ctx().data_mut(|d| d.get_temp::<(egui::Pos2, f64)>(id)) else { return };
-    let t = ((now - start) / 0.25) as f32;
-    if !(0.0..1.0).contains(&t) { ui.ctx().data_mut(|d| d.remove::<(egui::Pos2, f64)>(id)); return; }
-    let reach = [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()].iter().map(|c| c.distance(at)).fold(0.0, f32::max);
-    let size = reach * ease(t);
-    let circle: Vec<_> = (0..36).map(|i| { let a = i as f32 / 36.0 * TAU; at + size * vec2(a.cos(), a.sin()) }).collect();
-    let part = clip(circle, &outline(r, radius));
-    if part.len() > 2 { ui.painter().add(Shape::convex_polygon(part, fade(color, 0.38 * (1.0 - t)), Stroke::NONE)); }
-    ui.ctx().request_repaint();
-}
-
-/// Reflet qui traverse un bouton quand la souris arrive dessus
-pub fn shine(ui: &Ui, resp: &Response, r: Rect, radius: f32) {
-    if !motion() { return; }
-    let t = since(ui.ctx(), resp.id.with("shine"), resp.hovered(), 0.25);
-    if !resp.hovered() || t >= 1.0 { return; }
-    let lean = r.height() * 0.6;
-    let x = r.left() - lean - 30.0 + (r.width() + 2.0 * lean + 30.0) * ease(t);
-    let band = vec![pos2(x + lean, r.top()), pos2(x + lean + 30.0, r.top()), pos2(x + 30.0, r.bottom()), pos2(x, r.bottom())];
-    let part = clip(band, &outline(r, radius));
-    if part.len() > 2 { ui.painter().add(Shape::convex_polygon(part, Color32::from_white_alpha(52), Stroke::NONE)); }
-}
-
-/// Anneau qui s'élargit autour d'un pad qu'on vient de toucher
-pub fn shockwave(ui: &Ui, resp: &Response, r: Rect, radius: f32, color: Color32) {
-    let (motion, now, _) = FRAME.with(Cell::get);
-    if !motion { return; }
-    let id = resp.id.with("wave");
-    if resp.clicked() { ui.ctx().data_mut(|d| d.insert_temp(id, now)); }
-    let Some(start) = ui.ctx().data_mut(|d| d.get_temp::<f64>(id)) else { return };
-    let t = ((now - start) / 0.25) as f32;
-    if !(0.0..1.0).contains(&t) { ui.ctx().data_mut(|d| d.remove::<f64>(id)); return; }
-    let e = ease(t);
-    let wave = r.expand(2.0 + 12.0 * e);
-    ui.painter().add(Shape::closed_line(outline(wave, radius + 12.0 * e), Stroke::new(3.0 * (1.0 - t) + 0.5, fade(color, 1.0 - t))));
-    ui.ctx().request_repaint();
 }
 
 /// Le fond de la fenêtre : un dégradé et deux taches de lumière aux couleurs du thème. Il ne bouge pas.

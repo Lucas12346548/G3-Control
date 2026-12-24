@@ -46,8 +46,7 @@ pub struct View {
     pub dialog: Option<Dialog>,
     /// Étape de la présentation de bienvenue
     step: usize,
-    /// Menu près de l'horloge : partie « Lumières » dépliée, et fenêtre principale ouverte
-    lights: bool,
+    /// Menu près de l'horloge : fenêtre principale ouverte
     pub window: bool,
     pub action: Option<Action>,
     /// Pad dont on règle le son dans la page Soundboard
@@ -136,7 +135,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Link, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Upload, Window, Game, Sliders, Ring, Keys, Dots }
+pub enum Icon { Link, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Upload, Window, Game, Sliders, Ring, Keys, Dots, Trash, Note }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color32) {
     let at = |x: f32, y: f32| pos2(c.x + x * s, c.y + y * s);
@@ -215,6 +214,16 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color3
             p.line_segment([at(x, -0.42), at(x, 0.42)], w);
             p.line_segment([at(x - 0.12, y), at(x + 0.12, y)], Stroke::new(w.width * 2.0, color));
         }
+        Icon::Trash => {
+            p.line_segment([at(-0.4, -0.26), at(0.4, -0.26)], w);
+            p.add(Shape::line(vec![at(-0.16, -0.26), at(-0.12, -0.44), at(0.12, -0.44), at(0.16, -0.26)], w));
+            p.add(Shape::line(vec![at(-0.3, -0.26), at(-0.24, 0.42), at(0.24, 0.42), at(0.3, -0.26)], w));
+        }
+        Icon::Note => {
+            p.circle_filled(at(-0.2, 0.28), 0.14 * s, color); p.circle_filled(at(0.3, 0.18), 0.14 * s, color);
+            p.line_segment([at(-0.08, 0.28), at(-0.08, -0.32)], w); p.line_segment([at(0.42, 0.18), at(0.42, -0.42)], w);
+            p.line_segment([at(-0.08, -0.32), at(0.42, -0.42)], Stroke::new(w.width * 2.0, color));
+        }
         Icon::Ring => { p.rect_stroke(rect(-0.44, -0.3, 0.44, 0.3), 0.22 * s, w); }
         Icon::Keys => { p.rect_stroke(rect(-0.44, -0.28, -0.06, 0.28), 1.5, w); p.rect_stroke(rect(0.06, -0.28, 0.44, 0.28), 1.5, w); }
         Icon::Dots => for x in [-0.32, 0.0, 0.32] { p.circle_filled(at(x, 0.0), 0.11 * s, color); }
@@ -250,7 +259,10 @@ fn label_two_lines(p: &egui::Painter, center: egui::Pos2, text: &str, size: f32,
     // Un mot trop large pour la case : on réduit la lettre plutôt que de le couper
     let longest = text.split_whitespace().map(|w| p.layout_no_wrap(w.to_string(), FontId::proportional(size), color).size().x).fold(0.0, f32::max);
     // Taille entière : chaque taille différente garde une police de plus en mémoire
-    let size = if longest > max_width { (size * max_width / longest * 0.94).floor().max(10.0) } else { size };
+    let fitted = if longest > max_width { (size * max_width / longest * 0.94).floor().max(10.0) } else { size };
+    // Encore trop large : une seule ligne coupée par « … », sinon le mot passait sur trois lignes
+    if longest * fitted / size > max_width { return label(p, center, Align2::CENTER_CENTER, text, fitted, color, max_width); }
+    let size = fitted;
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(size), color);
     job.halign = egui::Align::Center;
     job.wrap = egui::text::TextWrapping { max_width, max_rows: 2, ..Default::default() };
@@ -273,7 +285,6 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, te
     let resp = ui.interact(rect, id, Sense::click());
     let (rect, shade, color) = pressable(ui, &resp, rect, id, fill, color);
     ui.painter().rect_filled(rect, 10.0, shade);
-    fx::ripple(ui, &resp, rect, 10.0, lerp(th().accent, Color32::WHITE, 0.3));
     content(ui, rect, icon, text, 13.5, color);
     resp
 }
@@ -281,16 +292,16 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, te
 fn pressable(ui: &Ui, resp: &Response, rect: Rect, id: Id, fill: Color32, color: Color32) -> (Rect, Color32, Color32) {
     let ctx = ui.ctx();
     let time = ctx.style().animation_time;
-    let hover = ctx.animate_bool_with_time(id.with("h"), resp.hovered(), time);
-    let down = ctx.animate_bool_with_time(id.with("d"), resp.is_pointer_button_down_on(), time);
+    let hover = fx::hover(ctx, id.with("h"), resp.hovered());
+    let down = fx::press(ctx, id.with("d"), resp.is_pointer_button_down_on());
     // La couleur de base change aussi en douceur (Mute, sélection)
     let base: [f32; 3] = std::array::from_fn(|i| ctx.animate_value_with_time(id.with(i), fill[i] as f32, time));
     let base = Color32::from_rgb(base[0] as u8, base[1] as u8, base[2] as u8);
     let shade = lerp(lerp(base, Color32::WHITE, if th().light { 0.0 } else { 0.1 * hover }), Color32::BLACK, if th().light { 0.05 * hover + 0.1 * down } else { 0.14 * down });
     // Au survol, l'élément se soulève et s'entoure d'un halo
     let lift = if fx::motion() { 1.5 * hover * (1.0 - down) } else { 0.0 };
-    let rect = rect.shrink(1.5 * down).translate(vec2(0.0, -lift));
-    fx::glow(ui.painter(), rect, 11.0, th().accent, 0.38 * hover, 7.0);
+    let rect = rect.shrink2(vec2(3.0, 2.0) * down).translate(vec2(0.0, -lift));
+    fx::glow(ui.painter(), rect, 11.0, th().accent, 0.2 * hover, 7.0);
     (rect, shade, color)
 }
 /// Icône et texte centrés dans un bouton
@@ -340,8 +351,6 @@ fn primary(ui: &mut Ui, rect: Rect, id: Id, icon: Option<Icon>, text: &str) -> R
     let shift = |c: Color32| if lift > 0.0 { lerp(c, Color32::WHITE, lift / 255.0) } else { lerp(c, Color32::BLACK, -lift / 160.0) };
     let [from, to] = th().gradient();
     gradient(ui.painter(), rect, 10.0, shift(from), shift(to));
-    fx::shine(ui, &resp, rect, 10.0);
-    fx::ripple(ui, &resp, rect, 10.0, Color32::WHITE);
     content(ui, rect, icon, text, 14.0, color);
     resp
 }
@@ -367,7 +376,7 @@ fn dots(ui: &mut Ui, r: Rect, id: &str, colors: &[(&str, u32)], selected: Option
     for (i, &(name, hex)) in colors.iter().enumerate() {
         let c = pos2(r.left() + size / 2.0 + i as f32 * step, r.center().y);
         let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(size + 4.0)), Id::new((id, i)), Sense::click());
-        let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), ui.ctx().style().animation_time);
+        let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered());
         ui.painter().circle_filled(c, size / 2.0 - 1.0 + 1.5 * hover, rgb(hex));
         if selected == Some(i) {
             // La bague se resserre autour de la couleur choisie
@@ -402,16 +411,14 @@ fn swatches(ui: &mut Ui, at: egui::Pos2, width: f32, columns: usize, picture: f3
         let tile = Rect::from_min_size(at + vec2((i % columns) as f32 * (w + gap), (i / columns) as f32 * step), vec2(w, picture));
         let id = Id::new(("theme", i));
         let resp = ui.interact(tile.expand2(vec2(2.0, 2.0)).with_max_y(tile.bottom() + 20.0), id, Sense::click());
-        let time = ui.ctx().style().animation_time;
-        let hover = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), time);
+        let hover = fx::hover(ui.ctx(), id.with("h"), resp.hovered());
         let on = s.p.theme as usize == i;
-        let lit = ui.ctx().animate_bool_with_time(id.with("on"), on, time);
+        let lit = fx::flip(ui.ctx(), id.with("on"), on);
         let tile = if fx::motion() { tile.expand(2.0 * hover).translate(vec2(0.0, -2.0 * hover)) } else { tile };
         fx::glow(ui.painter(), tile, 9.0, theme.accent, 0.55 * hover.max(lit), 9.0);
         preview(ui.painter(), tile, theme);
         ui.painter().add(Shape::closed_line(outline(tile.expand(1.5), 9.0), Stroke::new(1.0 + 1.5 * lit, lerp(th().line, th().text, lit.max(0.6 * hover)))));
         label(ui.painter(), pos2(tile.center().x, at.y + (i / columns) as f32 * step + picture + 11.0), Align2::CENTER_CENTER, theme.name, 12.5, lerp(th().dim, th().text, lit.max(hover)), w + 6.0);
-        fx::ripple(ui, &resp, tile, 8.0, Color32::WHITE);
         if resp.on_hover_text(format!("Thème {}", theme.name)).clicked() { s.p.theme = i as u8; }
     }
     theme::THEMES.len().div_ceil(columns) as f32 * step
@@ -450,7 +457,7 @@ fn segmented(ui: &mut Ui, rect: Rect, id: &str, choices: &[(&str, &str)], select
     picked
 }
 fn switch_shape(ui: &Ui, rect: Rect, id: Id, on: bool) {
-    let t = ui.ctx().animate_bool_with_time(id, on, ui.ctx().style().animation_time);
+    let t = fx::flip(ui.ctx(), id, on);
     let p = ui.painter();
     fx::glow(p, rect, rect.height() / 2.0, th().accent, 0.35 * t, 6.0);
     p.rect_filled(rect, rect.height() / 2.0, lerp(th().off, th().accent, t));
@@ -461,16 +468,18 @@ fn switch_shape(ui: &Ui, rect: Rect, id: Id, on: bool) {
     let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(2.0 * r + stretch, 2.0 * r));
     p.rect_filled(knob, r, lerp(Color32::WHITE, th().on_accent, t));
 }
-/// Curseur de volume affiché en pourcentage
-fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
-    egui::Slider::new(value, 0.0..=max).custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-        .custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0))
-}
 fn is_mic(name: &str) -> bool { name == engine::MICRO || name.starts_with(engine::MIC_PREFIX) }
 /// « Micro : Microphone (TONOR TD510) » s'affiche « TONOR TD510 »
 fn short_name(name: &str) -> String {
     let Some(device) = name.strip_prefix(engine::MIC_PREFIX) else { return name.into() };
     match (device.find('('), device.rfind(')')) { (Some(a), Some(b)) if b > a + 1 => device[a + 1..b].into(), _ => device.into() }
+}
+/// Piste qui porte le micro envoyé à Discord. Son volume et « Volume de ma voix » sont alors un seul
+/// réglage : niveau Windows du micro (le fader) multiplié par le renfort de G3.
+fn voice_track(s: &Shared) -> Option<usize> {
+    if !s.p.mic_on { return None; }
+    let voice = |a: &String| a.strip_prefix(engine::MIC_PREFIX) == Some(s.p.input.as_str()) || (a == engine::MICRO && s.p.wired);
+    (0..4).find(|&i| s.p.assign[i].iter().all(|a| is_mic(a)) && s.p.assign[i].iter().any(voice))
 }
 fn special(name: &str) -> Option<Icon> {
     if name.starts_with(engine::MIC_PREFIX) { return Some(Icon::Mic); }
@@ -535,7 +544,7 @@ fn status(s: &Shared) -> String {
 fn choice(ui: &mut Ui, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>, i: usize, a: String) {
     let mine = s.p.assign[i].contains(&a);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), ui.ctx().style().animation_time);
+    let hover = fx::hover(ui.ctx(), resp.id, resp.hovered());
     ui.painter().rect_filled(r, 8.0, lerp(if mine { th().accent_bg } else { th().card }, th().btn, hover));
     let path = s.paths.get(&a).or(s.p.paths.get(&a));
     app_icon(ui, assets, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(26.0)), &a, path);
@@ -606,25 +615,23 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
     let tabs: [Response; 5] = std::array::from_fn(|i| ui.interact(places[i], Id::new(("nav", i)), Sense::click()));
     if let Some(i) = (0..5).find(|&i| tabs[i].clicked()) { view.page = i; ui.ctx().request_repaint(); }
     // La pastille s'étire vers la page choisie : le bord de devant part le premier
-    let time = ui.ctx().style().animation_time;
     let chosen = places[view.page.min(4)];
-    let ahead = if assets.side < 0.0 { [0.8, 1.7] } else { [1.7, 0.8] };
-    let left = ui.ctx().animate_value_with_time(Id::new("nav-l"), chosen.left() - bar.left(), time * ahead[0]);
-    let right = ui.ctx().animate_value_with_time(Id::new("nav-r"), chosen.right() - bar.left(), time * ahead[1]);
+    let ahead = if assets.side < 0.0 { [0.8, 1.15] } else { [1.15, 0.8] };
+    let left = fx::spring(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), 0.36 * ahead[0], 0.86);
+    let right = fx::spring(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), 0.36 * ahead[1], 0.86);
     let tab = Rect::from_min_max(pos2(bar.left() + left, chosen.top()), pos2(bar.left() + right.max(left + 30.0), chosen.bottom()));
     fx::glow(ui.painter(), tab, 17.0, Color32::WHITE, 0.3, 9.0);
     ui.painter().rect_filled(tab, 17.0, Color32::WHITE);
     for (i, (name, icon)) in PAGES.iter().enumerate() {
         let resp = tabs[i].clone();
-        let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() && view.page != i, time);
+        let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered() && view.page != i);
         if hover > 0.0 { ui.painter().rect_filled(places[i], 17.0, Color32::from_white_alpha((hover * 30.0) as u8)); }
         let on = view.page == i;
         let color = if on { th().pill } else { Color32::from_white_alpha(215) };
         // L'icône de la page choisie rebondit
         let t = fx::since(ui.ctx(), Id::new(("nav-pop", i)), on, 0.24);
-        let pop = if on { 1.0 + 0.35 * (PI * t).sin() } else { 1.0 };
+        let pop = if on { 1.0 + 0.18 * (PI * t).sin() } else { 1.0 };
         content_pop(ui, places[i], (!narrow).then_some(*icon), name, 14.0, color, pop);
-        fx::ripple(ui, &resp, places[i], 17.0, if on { th().accent } else { Color32::WHITE });
         resp.on_hover_text(format!("Page {name}"));
     }
 

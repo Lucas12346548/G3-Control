@@ -209,13 +209,20 @@ unsafe fn rebuild(c: &mut Cache, mic: &str, wanted: &[String]) -> windows::core:
     }
     // Les vrais micros branchés (pas le câble virtuel)
     let captures = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+    let mut seen = Vec::new();
     for i in 0..captures.GetCount()? {
         let d = captures.Item(i)?;
-        let Some(name) = crate::auto::name_of(&d).filter(|n| !is_virtual(n)) else { continue };
+        let Some(name) = crate::auto::name_of(&d) else { continue };
+        seen.push(if is_virtual(&name) { format!("{name} (virtuel, caché)") } else { name.clone() });
+        if is_virtual(&name) { continue }
         let name = format!("{MIC_PREFIX}{name}");
         if wanted.contains(&name) { if let Ok(t) = end_target(&d) { c.ends.push((name.clone(), t)); } }
         c.mics.push(name);
     }
+    // Pour comprendre un micro qui manque : la liste vue par Windows, notée quand elle change
+    static SEEN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let seen = seen.join(" | ");
+    if let Ok(mut last) = SEEN.lock() { if *last != seen { journal(format!("micros actifs dans Windows : {seen}")); *last = seen; } }
     Ok(())
 }
 /// Les gestionnaires de sessions de chaque sortie : c'est par eux qu'on voit les applications

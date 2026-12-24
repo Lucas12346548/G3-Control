@@ -27,7 +27,7 @@ fn switch_row(ui: &mut Ui, value: &mut bool, title: &str, detail: &str, tip: &st
     let top = ui.cursor().min;
     let whole = Rect::from_min_size(top, vec2(ui.available_width(), ROW));
     let resp = ui.interact(whole, Id::new(("row", title)), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), ui.ctx().style().animation_time);
+    let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered());
     ui.painter().rect_filled(whole.shrink2(vec2(0.0, 2.0)), 10.0, lerp(th().card, th().btn, 0.6 * hover));
     let (_, place) = row(ui, 46.0, title, detail);
     let resp = resp.on_hover_text(tip);
@@ -134,7 +134,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
     fx::group(ui, 0, |ui| {
         card(ui.painter(), menu);
         // La pastille de la catégorie glisse d'une ligne à l'autre
-        let y = ui.ctx().animate_value_with_time(Id::new("section-y"), chosen as f32 * 48.0, ui.ctx().style().animation_time);
+        let y = fx::spring(ui.ctx(), Id::new("section-y"), chosen as f32 * 48.0, 0.34, 0.82);
         let pill = Rect::from_min_size(menu.min + vec2(10.0, 10.0 + y), vec2(menu.width() - 20.0, 42.0));
         let [from, to] = th().gradient();
         fx::glow(ui.painter(), pill, 10.0, th().accent, 0.3, 8.0);
@@ -143,15 +143,13 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
             let r = Rect::from_min_size(menu.min + vec2(10.0, 10.0 + i as f32 * 48.0), vec2(menu.width() - 20.0, 42.0));
             let on = chosen == i;
             let resp = ui.interact(r, Id::new(("section", i)), Sense::click());
-            let time = ui.ctx().style().animation_time;
-            let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() && !on, time);
-            let lit = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, time);
+            let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered() && !on);
+            let lit = fx::flip(ui.ctx(), resp.id.with("on"), on);
             if hover > 0.0 { ui.painter().rect_filled(r, 10.0, lerp(th().card, th().btn, hover)); }
             let ink = lerp(th().text, th().on_accent, lit);
             let shift = if fx::motion() { 3.0 * hover } else { 0.0 };
             draw_icon(ui.painter(), *icon, pos2(r.left() + 21.0 + shift, r.center().y), 18.0, lerp(th().dim, th().on_accent, lit));
             label(ui.painter(), pos2(r.left() + 40.0 + shift, r.center().y), Align2::LEFT_CENTER, name, 14.0, ink, r.width() - 46.0);
-            fx::ripple(ui, &resp, r, 10.0, th().accent);
             if resp.clicked() { view.section = i; }
         }
     });

@@ -165,7 +165,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         // Le point de l'étape en cours s'allonge
         let mut x = inner.center().x - 62.0;
         for i in 0..STEPS.len() {
-            let t = ui.ctx().animate_bool_with_time(Id::new(("dot", i)), i == step, ui.ctx().style().animation_time);
+            let t = fx::flip(ui.ctx(), Id::new(("dot", i)), i == step);
             let dot = Rect::from_min_size(pos2(x, footer + 14.0), vec2(7.0 + 15.0 * t, 7.0));
             ui.painter().rect_filled(dot, 3.5, lerp(th().off, th().accent, t));
             x = dot.right() + 8.0;
