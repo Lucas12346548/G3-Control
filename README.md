@@ -66,6 +66,8 @@ Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peu
 
 Les quatre faders, les boutons Mute, la réduction du bruit, le monitoring et les quatre pads.
 
+Le bouton lien, à côté de Mute, envoie le son de la piste dans ton micro : tes amis entendent ta musique ou ta vidéo sur Discord. Il faut le câble virtuel. Coupe la suppression du bruit dans Discord, sinon il efface la musique. Sur « Volume principal », Discord n'est pas renvoyé.
+
 <p align="center"><img src="images/accueil.png" width="780" alt="Page Accueil"></p>
 
 ### Soundboard

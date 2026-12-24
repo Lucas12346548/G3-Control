@@ -1,5 +1,9 @@
 # Changements
 
+## Version 2.5
+1. Nouveau bouton lien sur chaque piste : il envoie le son de la piste dans ton micro, par le câble virtuel. Il suit le volume de la piste et se coupe avec Mute. Testé sur Windows Server 2025.
+2. La table, les faders et les commandes USB ne changent pas.
+
 ## Version 2.4
 1. Les pages Soundboard et Paramètres sont refaites. "Couper le soundboard" s'appelle maintenant "Couper les sons".
 2. Mémoire : fenêtre fermée, le logiciel rend sa mémoire à Windows.
