@@ -18,7 +18,7 @@ public static class W {
     public static IntPtr Find(uint pid, string cls, string title) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, p) => { uint id; GetWindowThreadProcessId(h, out id);
-            if (id == pid && (cls == null || Text(h, true) == cls) && (title == null || (Text(h, false).StartsWith("G3 Control") && Text(h, false).EndsWith(title)))) { found = h; return false; }
+            if (id == pid && (String.IsNullOrEmpty(cls) || Text(h, true) == cls) && (String.IsNullOrEmpty(title) || (Text(h, false).StartsWith("G3 Control") && Text(h, false).EndsWith(title)))) { found = h; return false; }
             return true; }, IntPtr.Zero);
         return found;
     }
