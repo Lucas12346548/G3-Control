@@ -217,12 +217,20 @@ fn tab_content(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>
 pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>, motion: bool) {
     let side = (body.width() * 0.33).clamp(316.0, 372.0);
     let picture = Rect::from_min_max(body.min, pos2(body.right() - side - 12.0, body.bottom()));
-    preview(ui, picture, s, view, assets, motion);
+    fx::group(ui, 0, |ui| preview(ui, picture, s, view, assets, motion));
 
     let x = picture.right() + 12.0;
     let tabs = Rect::from_min_size(pos2(x, body.top()), vec2(side, 66.0));
-    card(ui.painter(), tabs);
     let w = (side - 8.0) / 5.0;
+    fx::group(ui, 1, |ui| {
+    card(ui.painter(), tabs);
+    // La pastille et son trait glissent d'un onglet à l'autre
+    let x = ui.ctx().animate_value_with_time(Id::new("tab-x"), view.tab as f32 * w, ui.ctx().style().animation_time);
+    let slot = Rect::from_min_size(tabs.min + vec2(4.0 + x, 4.0), vec2(w, 58.0)).shrink(2.0);
+    fx::glow(ui.painter(), slot, 12.0, th().accent, 0.45, 8.0);
+    ui.painter().rect_filled(slot, 12.0, th().accent_bg);
+    let [from, to] = th().gradient();
+    gradient(ui.painter(), Rect::from_center_size(pos2(slot.center().x, slot.bottom() - 2.0), vec2(w * 0.5, 3.0)), 1.5, from, to);
     for (i, (name, icon)) in TABS.iter().enumerate() {
         let r = Rect::from_min_size(tabs.min + vec2(4.0 + i as f32 * w, 4.0), vec2(w, 58.0));
         let on = view.tab == i;
@@ -230,24 +238,30 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         let resp = ui.interact(r, id, Sense::click());
         let hover = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), ui.ctx().style().animation_time);
         let lit = ui.ctx().animate_bool_with_time(id.with("on"), on, ui.ctx().style().animation_time);
-        ui.painter().rect_filled(r.shrink(2.0), 12.0, lerp(lerp(th().card, th().btn, hover), th().accent_bg, lit));
-        if on { ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.bottom() - 4.0), vec2(w * 0.5, 3.0)), 1.5, lerp(th().accent, Color32::WHITE, 0.25)); }
-        let color = if on { th().text } else { th().dim };
-        draw_icon(ui.painter(), *icon, pos2(r.center().x, r.top() + 19.0), 20.0, color);
+        if hover > 0.0 && !on { ui.painter().rect_filled(r.shrink(2.0), 12.0, Color32::from_white_alpha((hover * 16.0) as u8)); }
+        let color = lerp(th().dim, th().text, lit.max(hover));
+        let pop = 1.0 + 0.3 * (PI * fx::since(ui.ctx(), id.with("pop"), on, 0.22)).sin() * if on { 1.0 } else { 0.0 };
+        draw_icon(ui.painter(), *icon, pos2(r.center().x, r.top() + 19.0 - 1.5 * hover), 20.0 * pop, color);
+        fx::ripple(ui, &resp, r.shrink(2.0), 12.0, th().accent);
         label(ui.painter(), pos2(r.center().x, r.top() + 41.0), Align2::CENTER_CENTER, name, 12.5, color, w - 4.0);
         if resp.clicked() { view.tab = i; view.focus = FIRST[i]; assets.flash = ui.input(|x| x.time); }
     }
+    });
 
     let light = Rect::from_min_max(pos2(x, body.bottom() - 66.0), body.max);
     let middle = Rect::from_min_max(pos2(x, tabs.bottom() + 10.0), pos2(body.right(), light.top() - 10.0));
-    card(ui.painter(), middle);
-    area(ui, middle.shrink2(vec2(10.0, 10.0)), "light-tab", |ui| {
-        egui::ScrollArea::vertical().id_source(("tab", view.tab)).auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 4.0);
-            tab_content(ui, s, view, cmds);
-        });
+    fx::group(ui, 2, |ui| {
+        card(ui.painter(), middle);
+        let shown = fx::ease(fx::since(ui.ctx(), Id::new("tab-content"), view.tab, 0.22));
+        fx::slide(ui, shown, vec2(0.0, 18.0), |ui| area(ui, middle.shrink2(vec2(10.0, 10.0)), "light-tab", |ui| {
+            egui::ScrollArea::vertical().id_source(("tab", view.tab)).auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 4.0);
+                tab_content(ui, s, view, cmds);
+            });
+        }));
     });
 
+    fx::group(ui, 3, |ui| {
     card(ui.painter(), light);
     area(ui, light.shrink2(vec2(14.0, 9.0)), "brightness", |ui| {
         let w = ui.available_width();
@@ -255,5 +269,6 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         let slider = egui::Slider::new(&mut s.p.brightness, 0..=100).custom_formatter(|v, _| format!("{v:.0} %"))
             .custom_parser(|t| t.trim().trim_end_matches('%').trim().parse().ok());
         if bar(ui, slider, w).changed() { cmds.push(Cmd::Device); }
+    });
     });
 }

@@ -33,6 +33,8 @@ Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peu
 
 Un clic droit sur l'icône ouvre le menu : les quatre sons, le mute des pistes, les lumières de la table et le mode jeu, sans ouvrir la fenêtre.
 
+Tu choisis parmi 23 thèmes, avec des boutons et des en-têtes en dégradé. Les pages arrivent en cascade, une vague part des boutons au clic et les pads brillent quand ils jouent.
+
 À la première installation, une présentation te fait choisir ton thème et te montre les fonctions. Tu peux la passer, et la revoir depuis Réglages.
 
 <p align="center"><img src="images/bienvenue.png" width="560" alt="Présentation avec le choix du thème"> <img src="images/menu.png" width="230" alt="Menu près de l'horloge"></p>

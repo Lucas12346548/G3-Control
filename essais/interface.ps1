@@ -1,5 +1,5 @@
 # Mémoire et processeur sur un vrai Windows, fenêtre ouverte sur chaque page puis fermée :
-# ancienne interface (version 2.7) contre celle du dépôt. Sans table branchée.
+# ancienne interface (version 3.0) contre celle du dépôt. Sans table branchée.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Write-Host "résolution inchangée : $_" }

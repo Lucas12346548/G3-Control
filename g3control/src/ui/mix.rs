@@ -22,18 +22,29 @@ fn fader(ui: &mut Ui, rect: Rect, id: Id, shown: f32, meter: f32, enabled: bool,
     let hover = ui.ctx().animate_bool_with_time(id.with("h"), enabled && (resp.hovered() || resp.dragged()), ui.ctx().style().animation_time);
     let x = rect.center().x - 12.0;
     let shown = picked.map_or(shown, |v| v as f32);
+    // La piste s'éteint en douceur quand elle est coupée
+    let dim = ui.ctx().animate_bool_with_time(id.with("m"), !enabled || muted, ui.ctx().style().animation_time);
+    let held = ui.ctx().animate_bool_with_time(id.with("g"), resp.dragged(), ui.ctx().style().animation_time);
+    let [from, to] = th().gradient();
     let p = ui.painter();
     let groove = |from: f32, to: f32| Rect::from_min_max(pos2(x - 4.0, y(to)), pos2(x + 4.0, y(from)));
     p.rect_filled(groove(0.0, 1.0).expand(1.0), 5.0, lerp(th().bg, Color32::BLACK, if th().light { 0.08 } else { 0.35 }));
-    p.rect_filled(groove(0.0, shown / 100.0), 4.0, if !enabled || muted { th().off } else { th().accent });
+    let fill = groove(0.0, shown / 100.0);
+    fx::glow(p, fill, 4.0, th().accent, 0.45 * (1.0 - dim), 6.0 + 4.0 * held);
+    if fill.height() > 1.0 { gradient(p, fill, 4.0, lerp(from, th().off, dim), lerp(to, th().off, dim)); }
     // Niveau audio en 10 voyants, comme sur la table
     let lit = if enabled && !muted { (meter * 10.0).ceil() as usize } else { 0 };
     for k in 0..10 {
         let c = pos2(x + 40.0, bottom - (bottom - top) * k as f32 / 9.0);
-        let color = if k >= lit || meter < 0.01 { lerp(th().card, th().off, 0.55) } else if k >= 9 { RED } else { lerp(th().accent, Color32::WHITE, 0.3) };
+        let color = if k >= lit || meter < 0.01 { lerp(th().card, th().off, 0.55) } else if k >= 9 { RED } else { lerp(lerp(th().accent, th().accent2, k as f32 / 8.0), Color32::WHITE, 0.2) };
+        // Le voyant le plus haut allumé rayonne
+        if meter >= 0.01 && k + 1 == lit { fx::spot(p, c, 11.0, color, 0.7); }
         p.circle_filled(c, 3.6, color);
     }
-    cap(p, pos2(x, y(shown / 100.0)), h, enabled, hover);
+    let at = pos2(x, y(shown / 100.0));
+    let h = h * (1.0 + 0.08 * held);
+    fx::glow(p, Rect::from_center_size(at, vec2(44.0, h)), 8.0, th().accent, 0.5 * hover + 0.35 * held, 11.0);
+    cap(p, at, h, enabled, hover);
     (picked, resp)
 }
 
@@ -121,7 +132,17 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
         let (fill, text, color) = if muted { (RED, "Muet", Color32::WHITE) } else { (th().btn, "Mute", th().text) };
         let what = if mics { "le micro" } else { "le son" };
         let tip = if muted { format!("Réactiver {what} de la piste {}", i + 1) } else { format!("Couper {what} de la piste {}", i + 1) };
+        // Au changement : un anneau s'échappe du bouton ; coupée, la piste garde un halo rouge
+        let t = fx::since(ui.ctx(), Id::new(("mute-fx", i)), muted, 0.25);
+        let red = ui.ctx().animate_bool_with_time(Id::new(("mute-red", i)), muted, ui.ctx().style().animation_time);
+        fx::glow(ui.painter(), mute_rect, 10.0, RED, 0.55 * red, 8.0);
         if button(ui, mute_rect, Id::new(("mute", i)), fill, Some(icon), text, color).on_hover_text(tip).clicked() { cmds.push(Cmd::Mute(i)); }
+        if t < 1.0 {
+            let e = fx::ease(t);
+            let tone = if muted { RED } else { th().accent };
+            let ring = outline(mute_rect.expand(12.0 * e), 10.0 + 12.0 * e);
+            ui.painter().add(Shape::closed_line(ring, Stroke::new(3.0 * (1.0 - t), tone)));
+        }
     }
 }
 
@@ -130,7 +151,10 @@ fn key(ui: &mut Ui, r: Rect, id: &str, on: bool, icon: Icon, title: &str, state:
     let id = Id::new(id);
     let resp = ui.interact(r, id, Sense::click());
     let (body, shade, color) = pressable(ui, &resp, r, id, if on { th().accent_bg } else { well() }, th().text);
-    ui.painter().rect(body, 16.0, shade, Stroke::new(2.0_f32, if on { th().accent } else { th().line }));
+    let lit = ui.ctx().animate_bool_with_time(id.with("on"), on, ui.ctx().style().animation_time);
+    fx::glow(ui.painter(), body, 16.0, th().accent, 0.4 * lit, 9.0);
+    ui.painter().rect(body, 16.0, shade, Stroke::new(2.0_f32, lerp(th().line, th().accent, lit)));
+    fx::shockwave(ui, &resp, body, 16.0, th().accent);
     let c = body.center();
     let tall = body.height() >= 92.0;
     if tall { draw_icon(ui.painter(), icon, c - vec2(0.0, 22.0), 22.0, if on { color } else { th().dim }); }
@@ -153,9 +177,16 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
     let down = ui.ctx().animate_bool_with_time(id.with("d"), resp.is_pointer_button_down_on(), time);
     let fill = if empty { well() } else { lerp(th().card, color, if th().light { 0.28 } else { 0.36 }) };
     let fill = lerp(lerp(fill, Color32::WHITE, 0.09 * hover), Color32::BLACK, 0.18 * down);
-    let body = r.shrink(1.0 + 1.5 * down);
+    let lift = if fx::motion() { 2.0 * hover * (1.0 - down) } else { 0.0 };
+    let body = r.shrink(1.0 + 2.5 * down).translate(vec2(0.0, -lift));
     if view.page == 1 && view.sel == i { ui.painter().rect_stroke(r.expand(2.0), 18.0, Stroke::new(2.0_f32, th().text)); }
-    ui.painter().rect(body, 16.0, fill, Stroke::new(2.0_f32, if empty { th().line } else { lerp(color, Color32::WHITE, 0.25 * hover) }));
+    // Halo de la couleur du pad : au survol, et qui respire pendant la lecture
+    let playing = ui.ctx().animate_bool_with_time(id.with("p"), s.playing[i], ui.ctx().style().animation_time);
+    let beat = if fx::motion() && s.playing[i] { ui.input(|x| x.time) as f32 } else { 0.0 };
+    if !empty { fx::glow(ui.painter(), body, 16.0, color, (0.45 * hover).max(playing * (0.65 + 0.3 * (beat * 5.0).sin())), 8.0 + 5.0 * playing); }
+    ui.painter().rect(body, 16.0, lerp(fill, color, 0.18 * playing), Stroke::new(2.0_f32, if empty { lerp(th().line, th().accent, hover) } else { lerp(color, Color32::WHITE, 0.25 * hover) }));
+    if !empty { fx::shine(ui, &resp, body, 16.0); }
+    fx::shockwave(ui, &resp, body, 16.0, if empty { th().accent } else { lerp(color, Color32::WHITE, 0.3) });
     let c = body.center();
     if empty {
         draw_icon(ui.painter(), Icon::Plus, c - vec2(0.0, 11.0), 18.0, th().dim);
@@ -170,7 +201,13 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
         match (s.started[i], total) {
             (Some(start), Some(total)) if motion && total > 0.0 => {
                 progress_border(ui.painter(), body, 16.0, start.elapsed().as_secs_f32() / total, Stroke::new(4.0_f32, th().text));
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+                // Petit égaliseur dans le coin, seulement pendant la lecture
+                for k in 0..4 {
+                    let h = 4.0 + 9.0 * (beat * (7.0 + 1.7 * k as f32) + k as f32 * 2.1).sin().abs();
+                    let x = body.right() - 30.0 + 5.0 * k as f32;
+                    ui.painter().rect_filled(Rect::from_min_max(pos2(x, body.top() + 22.0 - h), pos2(x + 3.0, body.top() + 22.0)), 1.5, th().text);
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
             }
             _ => { ui.painter().rect_stroke(body, 16.0, Stroke::new(4.0_f32, th().text)); }
         }
@@ -187,12 +224,12 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     let mut anchor = body.left_top();
     let side = (body.width() * 0.3).clamp(244.0, 320.0);
     let tracks = Rect::from_min_max(body.min, pos2(body.right() - side - 12.0, body.bottom()));
-    card(ui.painter(), tracks);
     let inner = tracks.shrink(10.0);
     let w = (inner.width() - 3.0 * 8.0) / 4.0;
+    fx::group(ui, 0, |ui| card(ui.painter(), tracks));
     for i in 0..4 {
         let r = Rect::from_min_size(pos2(inner.left() + i as f32 * (w + 8.0), inner.top()), vec2(w, inner.height()));
-        track(ui, r, i, s, assets, cmds, motion, &mut anchor);
+        fx::group(ui, i, |ui| track(ui, r, i, s, assets, cmds, motion, &mut anchor));
     }
 
     let x = tracks.right() + 12.0;
@@ -200,32 +237,34 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     let news = ready.then_some(button_text);
     let below = 40.0 + 26.0 + if news.is_some() { 48.0 } else { 0.0 };
     let keys = Rect::from_min_max(pos2(x, body.top()), pos2(body.right(), body.bottom() - below - 10.0));
-    card(ui.painter(), keys);
-    let grid = keys.shrink(12.0);
-    let (kw, kh) = ((grid.width() - 10.0) / 2.0, (grid.height() - 20.0) / 3.0);
-    let cell = |k: usize| Rect::from_min_size(grid.min + vec2((k % 2) as f32 * (kw + 10.0), (k / 2) as f32 * (kh + 10.0)), vec2(kw, kh));
-    let noise = s.p.noise.min(2);
-    let state = if noise == 0 { "Arrêt".to_string() } else { format!("Niveau {noise}") };
-    if key(ui, cell(0), "noise", noise > 0, Icon::Mic, "Bruit", &state).on_hover_text("Réduction du bruit du micro : arrêt, niveau 1 léger, niveau 2 fort. Clique pour changer.").clicked() {
-        s.p.noise = (noise + 1) % 3;
-        cmds.push(Cmd::Device);
-    }
-    let state = if s.p.monitor { "Activé" } else { "Coupé" };
-    if key(ui, cell(1), "monitor", s.p.monitor, Icon::Headphones, "Retour casque", state).on_hover_text("Entendre ton micro directement dans le casque de la G3").clicked() {
-        s.p.monitor = !s.p.monitor;
-        cmds.push(Cmd::Device);
-    }
-    for i in 0..4 { pad(ui, cell(i + 2), i, s, view, cmds, motion); }
+    fx::group(ui, 4, |ui| {
+        card(ui.painter(), keys);
+        let grid = keys.shrink(12.0);
+        let (kw, kh) = ((grid.width() - 10.0) / 2.0, (grid.height() - 20.0) / 3.0);
+        let cell = |k: usize| Rect::from_min_size(grid.min + vec2((k % 2) as f32 * (kw + 10.0), (k / 2) as f32 * (kh + 10.0)), vec2(kw, kh));
+        let noise = s.p.noise.min(2);
+        let state = if noise == 0 { "Arrêt".to_string() } else { format!("Niveau {noise}") };
+        if key(ui, cell(0), "noise", noise > 0, Icon::Mic, "Bruit", &state).on_hover_text("Réduction du bruit du micro : arrêt, niveau 1 léger, niveau 2 fort. Clique pour changer.").clicked() {
+            s.p.noise = (noise + 1) % 3;
+            cmds.push(Cmd::Device);
+        }
+        let state = if s.p.monitor { "Activé" } else { "Coupé" };
+        if key(ui, cell(1), "monitor", s.p.monitor, Icon::Headphones, "Retour casque", state).on_hover_text("Entendre ton micro directement dans le casque de la G3").clicked() {
+            s.p.monitor = !s.p.monitor;
+            cmds.push(Cmd::Device);
+        }
+        for i in 0..4 { pad(ui, cell(i + 2), i, s, view, cmds, motion); }
 
-    let stop = Rect::from_min_size(pos2(x, keys.bottom() + 10.0), vec2(side, 40.0));
-    if button(ui, stop, Id::new("stop"), th().btn, Some(Icon::Stop), "Arrêter les sons", th().text).on_hover_text("Arrêter tous les sons").clicked() { cmds.push(Cmd::Stop); }
-    let text = status(s);
-    let line = Rect::from_min_size(pos2(x, stop.bottom() + 4.0), vec2(side, 22.0));
-    note(ui, line.center(), Align2::CENTER_CENTER, &text, side);
-    if !text.is_empty() { ui.interact(line, Id::new("status"), Sense::hover()).on_hover_text(text); }
-    if let Some(action) = news {
-        let r = Rect::from_min_size(pos2(x, line.bottom() + 6.0), vec2(side, 40.0));
-        if primary(ui, r, Id::new("maj"), Some(Icon::Download), &format!("{action} la mise à jour")).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
-    }
+        let stop = Rect::from_min_size(pos2(x, keys.bottom() + 10.0), vec2(side, 40.0));
+        if button(ui, stop, Id::new("stop"), th().btn, Some(Icon::Stop), "Arrêter les sons", th().text).on_hover_text("Arrêter tous les sons").clicked() { cmds.push(Cmd::Stop); }
+        let text = status(s);
+        let line = Rect::from_min_size(pos2(x, stop.bottom() + 4.0), vec2(side, 22.0));
+        note(ui, line.center(), Align2::CENTER_CENTER, &text, side);
+        if !text.is_empty() { ui.interact(line, Id::new("status"), Sense::hover()).on_hover_text(text); }
+        if let Some(action) = news {
+            let r = Rect::from_min_size(pos2(x, line.bottom() + 6.0), vec2(side, 40.0));
+            if primary(ui, r, Id::new("maj"), Some(Icon::Download), &format!("{action} la mise à jour")).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
+        }
+    });
     anchor
 }

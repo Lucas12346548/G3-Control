@@ -158,14 +158,14 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
     let cell = (left - 34.0) / 2.0;
     let tall = cell.min(((body.height() - 300.0) / 2.0).max(66.0));
     let pads = Rect::from_min_size(body.min, vec2(left, 2.0 * tall + 34.0));
-    card(ui.painter(), pads);
+    fx::group(ui, 0, |ui| card(ui.painter(), pads));
     for i in 0..4 {
         let at = pads.min + vec2(12.0, 12.0) + vec2((i % 2) as f32 * (cell + 10.0), (i / 2) as f32 * (tall + 10.0));
-        mix::pad(ui, Rect::from_min_size(at, vec2(cell, tall)), i, s, view, cmds, motion);
+        fx::group(ui, i, |ui| mix::pad(ui, Rect::from_min_size(at, vec2(cell, tall)), i, s, view, cmds, motion));
     }
-    note(ui, pos2(pads.center().x, pads.bottom() + 16.0), Align2::CENTER_CENTER, if left >= 250.0 { "Un clic joue le son. Un second clic l'arrête." } else { "Un clic joue, un autre arrête." }, left);
+    fx::group(ui, 1, |ui| note(ui, pos2(pads.center().x, pads.bottom() + 16.0), Align2::CENTER_CENTER, if left >= 250.0 { "Un clic joue le son. Un second clic l'arrête." } else { "Un clic joue, un autre arrête." }, left));
     let under = Rect::from_min_max(pos2(body.left(), pads.bottom() + 32.0), pos2(pads.right(), body.bottom()));
-    column(ui, under, "board-volume", |ui| {
+    fx::group(ui, 1, |ui| column(ui, under, "board-volume", |ui| {
         let w = ui.available_width();
         small(ui, "Volume des sons");
         if bar(ui, percent(&mut s.p.board_volume, 1.5), w).changed() { cmds.push(Cmd::Volumes); }
@@ -174,10 +174,14 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
         if wide(ui, w, "Arrêter les sons", "stop", false, Some(Icon::Stop)).clicked() { cmds.push(Cmd::Stop); }
         let text = status(s);
         if !text.is_empty() { small(ui, &text); }
-    });
+    }));
 
     let middle = Rect::from_min_max(pos2(pads.right() + 12.0, body.top()), pos2(body.right() - right - 12.0, body.bottom()));
-    column(ui, middle, "board-pad", |ui| editor(ui, s, view, cmds));
+    fx::group(ui, 2, |ui| column(ui, middle, "board-pad", |ui| {
+        // Les réglages glissent quand on change de pad
+        let shown = fx::ease(fx::since(ui.ctx(), Id::new("board-sel"), view.sel, 0.2));
+        fx::slide(ui, shown, vec2(0.0, 14.0), |ui| editor(ui, s, view, cmds));
+    }));
     let third = Rect::from_min_max(pos2(body.right() - right, body.top()), body.max);
-    column(ui, third, "board-discord", |ui| discord(ui, s, view, cmds));
+    fx::group(ui, 3, |ui| column(ui, third, "board-discord", |ui| discord(ui, s, view, cmds)));
 }

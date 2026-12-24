@@ -54,24 +54,13 @@ fn startup(ui: &mut Ui, s: &mut Shared, view: &mut View) {
 
 fn appearance(ui: &mut Ui, s: &mut Shared, view: &mut View) {
     ui.add_space(6.0);
-    ui.label(egui::RichText::new("Thème").size(14.0));
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), Sense::hover());
-    let w = (r.width() - 5.0 * 8.0) / 6.0;
-    for (i, theme) in theme::THEMES.iter().enumerate() {
-        let tile = Rect::from_min_size(pos2(r.left() + i as f32 * (w + 8.0), r.top() + 6.0), vec2(w, 78.0));
-        let on = s.p.theme as usize == i;
-        let id = Id::new(("set-theme", i));
-        let resp = ui.interact(tile, id, Sense::click());
-        let (body, shade, ink) = pressable(ui, &resp, tile, id, if on { th().accent_bg } else { well() }, th().text);
-        ui.painter().rect(body, 12.0, shade, Stroke::new(2.0_f32, if on { th().accent } else { th().line }));
-        let c = pos2(body.center().x, body.top() + 29.0);
-        ui.painter().circle_filled(c, 16.0, theme.bg);
-        if theme.brand { gradient(ui.painter(), Rect::from_center_size(c, Vec2::splat(18.0)), 9.0, theme::LOGO_DARK, theme::LOGO_LIGHT); }
-        else { ui.painter().circle_filled(c, 8.0, theme.accent); }
-        ui.painter().circle_stroke(c, 16.5, Stroke::new(1.0_f32, th().off));
-        label(ui.painter(), pos2(body.center().x, body.bottom() - 14.0), Align2::CENTER_CENTER, theme.name, 13.0, ink, w - 6.0);
-        if resp.on_hover_text(format!("Thème {}", theme.name)).clicked() { s.p.theme = i as u8; }
-    }
+    ui.label(egui::RichText::new(format!("Thème : {}", theme::THEMES[(s.p.theme as usize).min(theme::THEMES.len() - 1)].name)).size(14.0));
+    ui.add_space(8.0);
+    let width = ui.available_width();
+    let columns = ((width / 112.0) as usize).clamp(4, 8);
+    let at = ui.cursor().min + vec2(3.0, 0.0);
+    let used = swatches(ui, at, width - 8.0, columns, 56.0, s);
+    let (r, _) = ui.allocate_exact_size(vec2(width, used), Sense::hover());
     ui.painter().hline(r.x_range(), r.bottom() + 6.0, Stroke::new(1.0_f32, th().line));
     ui.add_space(8.0);
     let detail = if view.still { "Déjà coupées : Windows les désactive" } else { "Aussi coupées si Windows les désactive" };
@@ -141,47 +130,68 @@ fn usage(ui: &mut Ui, s: &Shared) {
 
 pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
     let menu = Rect::from_min_size(body.min, vec2((body.width() * 0.22).clamp(196.0, 232.0), body.height()));
-    card(ui.painter(), menu);
     let chosen = view.section.min(SECTIONS.len() - 1);
-    for (i, (name, icon, _)) in SECTIONS.iter().enumerate() {
-        let r = Rect::from_min_size(menu.min + vec2(10.0, 10.0 + i as f32 * 48.0), vec2(menu.width() - 20.0, 42.0));
-        let on = chosen == i;
-        let id = Id::new(("section", i));
-        let resp = ui.interact(r, id, Sense::click());
-        let (place, shade, ink) = pressable(ui, &resp, r, id, if on { th().accent } else { th().card }, if on { th().on_accent } else { th().text });
-        ui.painter().rect_filled(place, 10.0, shade);
-        draw_icon(ui.painter(), *icon, pos2(place.left() + 21.0, place.center().y), 18.0, if on { ink } else { th().dim });
-        label(ui.painter(), pos2(place.left() + 40.0, place.center().y), Align2::LEFT_CENTER, name, 14.0, ink, place.width() - 46.0);
-        if resp.clicked() { view.section = i; }
-    }
-    let note_area = Rect::from_min_max(pos2(menu.left() + 14.0, menu.bottom() - 74.0), menu.max - vec2(14.0, 10.0));
-    area(ui, note_area, "disclaimer", |ui| {
-        ui.add(egui::Label::new(egui::RichText::new("Sans lien avec MAONO. Ferme MAONO Arena et les autres applis G3 avant d'utiliser G3 Control.").size(12.0).color(th().dim)).wrap(true));
+    fx::group(ui, 0, |ui| {
+        card(ui.painter(), menu);
+        // La pastille de la catégorie glisse d'une ligne à l'autre
+        let y = ui.ctx().animate_value_with_time(Id::new("section-y"), chosen as f32 * 48.0, ui.ctx().style().animation_time);
+        let pill = Rect::from_min_size(menu.min + vec2(10.0, 10.0 + y), vec2(menu.width() - 20.0, 42.0));
+        let [from, to] = th().gradient();
+        fx::glow(ui.painter(), pill, 10.0, th().accent, 0.3, 8.0);
+        gradient(ui.painter(), pill, 10.0, from, to);
+        for (i, (name, icon, _)) in SECTIONS.iter().enumerate() {
+            let r = Rect::from_min_size(menu.min + vec2(10.0, 10.0 + i as f32 * 48.0), vec2(menu.width() - 20.0, 42.0));
+            let on = chosen == i;
+            let resp = ui.interact(r, Id::new(("section", i)), Sense::click());
+            let time = ui.ctx().style().animation_time;
+            let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() && !on, time);
+            let lit = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, time);
+            if hover > 0.0 { ui.painter().rect_filled(r, 10.0, lerp(th().card, th().btn, hover)); }
+            let ink = lerp(th().text, th().on_accent, lit);
+            let shift = if fx::motion() { 3.0 * hover } else { 0.0 };
+            draw_icon(ui.painter(), *icon, pos2(r.left() + 21.0 + shift, r.center().y), 18.0, lerp(th().dim, th().on_accent, lit));
+            label(ui.painter(), pos2(r.left() + 40.0 + shift, r.center().y), Align2::LEFT_CENTER, name, 14.0, ink, r.width() - 46.0);
+            fx::ripple(ui, &resp, r, 10.0, th().accent);
+            if resp.clicked() { view.section = i; }
+        }
     });
+    let note_area = Rect::from_min_max(pos2(menu.left() + 14.0, menu.bottom() - 74.0), menu.max - vec2(14.0, 10.0));
+    fx::group(ui, 0, |ui| area(ui, note_area, "disclaimer", |ui| {
+        ui.add(egui::Label::new(egui::RichText::new("Sans lien avec MAONO. Ferme MAONO Arena et les autres applis G3 avant d'utiliser G3 Control.").size(12.0).color(th().dim)).wrap(true));
+    }));
 
     let panel = Rect::from_min_max(pos2(menu.right() + 12.0, body.top()), body.max);
-    card(ui.painter(), panel);
-    let inner = panel.shrink2(vec2(20.0, 16.0));
-    label(ui.painter(), inner.min, Align2::LEFT_TOP, SECTIONS[chosen].0, 20.0, th().text, inner.width());
-    note(ui, inner.min + vec2(0.0, 28.0), Align2::LEFT_TOP, SECTIONS[chosen].2, inner.width());
-    let rows = Rect::from_min_max(inner.min + vec2(0.0, 56.0), inner.max);
-    ui.painter().hline(rows.x_range(), rows.top() - 4.0, Stroke::new(1.0_f32, th().line));
-    area(ui, rows, "settings", |ui| {
-        egui::ScrollArea::vertical().id_source(chosen).auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 4.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            match chosen {
-                0 => startup(ui, s, view),
-                1 => appearance(ui, s, view),
-                2 => hardware(ui, s, view, cmds),
-                3 => updates(ui),
-                _ => usage(ui, s),
-            }
+    fx::group(ui, 1, |ui| {
+        card(ui.painter(), panel);
+        // Le contenu glisse à chaque changement de catégorie
+        let shown = fx::ease(fx::since(ui.ctx(), Id::new("section"), chosen, 0.22));
+        fx::slide(ui, shown, vec2(0.0, 18.0), |ui| {
+            let inner = panel.shrink2(vec2(20.0, 16.0));
+            label(ui.painter(), inner.min, Align2::LEFT_TOP, SECTIONS[chosen].0, 20.0, th().text, inner.width());
+            note(ui, inner.min + vec2(0.0, 28.0), Align2::LEFT_TOP, SECTIONS[chosen].2, inner.width());
+            let rows = Rect::from_min_max(inner.min + vec2(0.0, 56.0), inner.max);
+            ui.painter().hline(rows.x_range(), rows.top() - 4.0, Stroke::new(1.0_f32, th().line));
+            area(ui, rows, "settings", |ui| {
+                egui::ScrollArea::vertical().id_source(chosen).auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_width(ui.available_width() - 4.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    match chosen {
+                        0 => startup(ui, s, view),
+                        1 => appearance(ui, s, view),
+                        2 => hardware(ui, s, view, cmds),
+                        3 => updates(ui),
+                        _ => usage(ui, s),
+                    }
+                });
+            });
         });
     });
 }
 
 pub(super) fn profiles(ui: &mut Ui, body: Rect, s: &Shared, view: &mut View) {
+    fx::group(ui, 0, |ui| profile_card(ui, body, s, view));
+}
+fn profile_card(ui: &mut Ui, body: Rect, s: &Shared, view: &mut View) {
     let r = Rect::from_center_size(body.center(), vec2(body.width().min(660.0), body.height().min(330.0)));
     card(ui.painter(), r);
     let cx = r.center().x;

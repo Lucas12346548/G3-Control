@@ -24,32 +24,13 @@ fn finish(s: &mut Shared, view: &mut View) {
     view.step = 0;
 }
 
-/// Petite image d'une fenêtre aux couleurs du thème
-fn preview(p: &egui::Painter, r: Rect, theme: &theme::Theme) {
-    p.rect_filled(r, 8.0, theme.bg);
-    let top = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(r.width() - 10.0, 13.0));
-    if theme.brand { gradient(p, top, 4.0, theme::LOGO_DARK, theme::LOGO_LIGHT); } else { p.rect_filled(top, 4.0, theme.side); }
-    p.rect_filled(Rect::from_center_size(top.center(), vec2(top.width() * 0.36, 6.0)), 3.0, if theme.brand { Color32::WHITE } else { theme.accent });
-    let body = Rect::from_min_max(pos2(top.left(), top.bottom() + 4.0), r.max - vec2(5.0, 5.0));
-    p.rect_filled(body, 4.0, theme.card);
-    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 8.0), vec2(body.width() * 0.45, 6.0)), 3.0, theme.accent);
-    p.rect_filled(Rect::from_min_size(body.min + vec2(7.0, 20.0), vec2(body.width() - 14.0, 5.0)), 2.5, theme.line);
-}
-
 fn themes(ui: &mut Ui, r: Rect, s: &mut Shared) {
     label(ui.painter(), r.left_top(), Align2::LEFT_TOP, "Choisis ton thème", 14.0, th().text, r.width());
-    let gap = 12.0;
-    let w = (r.width() - 5.0 * gap) / 6.0;
-    for (i, theme) in theme::THEMES.iter().enumerate() {
-        let tile = Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top() + 30.0), vec2(w, w * 0.72));
-        let resp = ui.interact(tile.expand2(vec2(2.0, 14.0)), Id::new(("theme", i)), Sense::click());
-        preview(ui.painter(), tile, theme);
-        let on = s.p.theme as usize == i;
-        let edge = if on { Stroke::new(2.5_f32, th().accent) } else { Stroke::new(1.0_f32, if resp.hovered() { th().text } else { th().line }) };
-        ui.painter().rect_stroke(tile.expand(2.0), 10.0, edge);
-        label(ui.painter(), pos2(tile.center().x, tile.bottom() + 14.0), Align2::CENTER_CENTER, theme.name, 13.0, if on { th().text } else { th().dim }, w);
-        if resp.clicked() { s.p.theme = i as u8; }
-    }
+    label(ui.painter(), r.right_top(), Align2::RIGHT_TOP, "Tu peux le changer plus tard dans Réglages.", 13.0, th().dim, r.width() * 0.6);
+    let columns = 6;
+    let rows = theme::THEMES.len().div_ceil(columns) as f32;
+    let picture = (r.height() - 26.0) / rows - 26.0;
+    swatches(ui, r.min + vec2(0.0, 26.0), r.width(), columns, picture.clamp(30.0, 56.0), s);
 }
 
 /// Le dessin animé de chaque étape ; `time` reste à zéro quand les animations sont réduites
@@ -133,18 +114,30 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
     egui::CentralPanel::default().frame(egui::Frame::none().fill(th().bg)).show(ctx, |ui| {
         let all = ui.max_rect();
         let card = Rect::from_center_size(all.center(), vec2((all.width() - 60.0).min(700.0), (all.height() - 40.0).min(520.0)));
+        fx::backdrop(ui.painter(), all);
+        fx::glow(ui.painter(), card, 18.0, th().accent, 0.25, 22.0);
         ui.painter().rect(card, 18.0, th().side, Stroke::new(1.0_f32, th().line));
         let inner = card.shrink(28.0);
         let step = view.step.min(STEPS.len() - 1);
+        // Chaque étape arrive en glissant, du côté où l'on va
+        let now = ui.input(|x| x.time);
+        let (old, mut start) = assets.step.unwrap_or((step, now));
+        let mut side = assets.side;
+        if old != step { start = now; side = if step > old { 1.0 } else { -1.0 }; }
+        (assets.step, assets.side) = (Some((step, start)), side);
+        fx::begin(motion, now, start, side);
+        fx::spot(ui.painter(), inner.min + vec2(26.0, 26.0), 48.0, th().accent, 0.4);
         assets.draw_logo(ui.painter(), Rect::from_min_size(inner.min, Vec2::splat(52.0)));
         let x = inner.left() + 68.0;
+        fx::group(ui, 0, |ui| {
         label(ui.painter(), pos2(x, inner.top() + 2.0), Align2::LEFT_TOP, STEPS[step].0, 24.0, th().text, inner.right() - x);
         label(ui.painter(), pos2(x, inner.top() + 33.0), Align2::LEFT_TOP, STEPS[step].1, 14.0, th().dim, inner.right() - x);
 
+        });
         let footer = inner.bottom() - 34.0;
+        fx::group(ui, 2, |ui| {
         if step == 0 {
-            themes(ui, Rect::from_min_max(pos2(inner.left(), inner.top() + 140.0), pos2(inner.right(), footer)), s);
-            label(ui.painter(), pos2(inner.left(), footer - 56.0), Align2::LEFT_CENTER, "Tu peux le changer plus tard dans Réglages.", 13.0, th().dim, inner.width());
+            themes(ui, Rect::from_min_max(pos2(inner.left(), inner.top() + 88.0), pos2(inner.right(), footer - 6.0)), s);
         } else {
             let picture = Rect::from_min_size(pos2(inner.left(), inner.top() + 78.0), vec2(inner.width(), (footer - inner.top() - 190.0).clamp(90.0, 170.0)));
             scene(ui.painter(), picture, step, time);
@@ -154,6 +147,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
                 label(ui.painter(), pos2(inner.left() + 20.0, y), Align2::LEFT_CENTER, point, 14.0, th().text, inner.width() - 20.0);
             }
         }
+        });
 
         let last = step == STEPS.len() - 1;
         let next = Rect::from_min_size(pos2(inner.right() - 130.0, footer), vec2(130.0, 34.0));
@@ -168,9 +162,13 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
             let skip = Rect::from_min_size(pos2(inner.left(), footer), vec2(90.0, 34.0));
             if button(ui, skip, Id::new("w-skip"), th().btn, None, "Passer", th().dim).clicked() { finish(s, view); }
         }
+        // Le point de l'étape en cours s'allonge
+        let mut x = inner.center().x - 62.0;
         for i in 0..STEPS.len() {
-            let c = pos2(inner.center().x - 40.0 + i as f32 * 16.0 - 20.0, footer + 17.0);
-            ui.painter().circle_filled(c, if i == step { 4.5 } else { 3.0 }, if i == step { th().accent } else { th().off });
+            let t = ui.ctx().animate_bool_with_time(Id::new(("dot", i)), i == step, ui.ctx().style().animation_time);
+            let dot = Rect::from_min_size(pos2(x, footer + 14.0), vec2(7.0 + 15.0 * t, 7.0));
+            ui.painter().rect_filled(dot, 3.5, lerp(th().off, th().accent, t));
+            x = dot.right() + 8.0;
         }
     });
 }

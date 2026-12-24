@@ -200,6 +200,7 @@ fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3]
     let same_color = v[0].color == v[1].color && v[1].color == v[2].color;
     let flat_texel = texel(texture, v[0].uv.x, v[0].uv.y);
     let flat_color = v[0].color.to_array().map(|x| x as u32);
+    let opaque = v.iter().all(|q| q.color.a() == 255);
     let tint = |col: [u32; 4], t: [u32; 4]| -> [u32; 4] { std::array::from_fn(|i| mul(col[i], t[i])) };
     // Pentes des couleurs et des coordonnées de texture, par pixel
     let (x0, y0) = (a.0 as f32 / 16.0, a.1 as f32 / 16.0);
@@ -228,6 +229,18 @@ fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3]
         }
         let (fx, fy) = (lo as f32 + 0.5 - x0, py as f32 + 0.5 - y0);
         let mut cur: [f32; 6] = std::array::from_fn(|i| p0[i] + dx[i] * fx + dy[i] * fy);
+        // Dégradés (fond, cartes, halos) : pas d'image, les couleurs avancent en entiers, bien plus vite
+        if same_uv && flat_texel == [255; 4] {
+            let mut c: [i32; 4] = std::array::from_fn(|i| ((cur[i] + 0.5) * 65536.0) as i32);
+            let step: [i32; 4] = std::array::from_fn(|i| (dx[i] * 65536.0) as i32);
+            let byte = |v: i32| (v >> 16).clamp(0, 255) as u32;
+            if opaque {
+                for px in line { *px = (byte(c[0]) << 16) | (byte(c[1]) << 8) | byte(c[2]); for i in 0..3 { c[i] = c[i].wrapping_add(step[i]); } }
+            } else {
+                for px in line { *px = over([byte(c[0]), byte(c[1]), byte(c[2]), byte(c[3])], *px); for i in 0..4 { c[i] = c[i].wrapping_add(step[i]); } }
+            }
+            continue;
+        }
         for px in line {
             let col = if same_color { flat_color } else { std::array::from_fn(|i| (cur[i] + 0.5).clamp(0.0, 255.0) as u32) };
             let t = if same_uv { flat_texel } else { texel(texture, cur[4], cur[5]) };

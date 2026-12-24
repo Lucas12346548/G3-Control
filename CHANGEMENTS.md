@@ -1,5 +1,14 @@
 # Changements
 
+## Version 3.1
+1. 17 nouveaux thèmes, 23 au total : Néon, Cyberpunk, Coucher de soleil, Lave, Océan, Aurore, Émeraude, Or, Galaxie, Matrix, Glace, Framboise, Vampire, Carbone, Lavande, Pêche et Ciel.
+2. Chaque thème a son en-tête en dégradé, ses boutons en dégradé et un fond avec des touches de lumière.
+3. Changement de page : les blocs arrivent l'un après l'autre, du côté de la page choisie.
+4. Au clic, une vague part du bouton. Au survol, les boutons se soulèvent avec un halo et un reflet.
+5. Mute envoie un anneau rouge. Un pad qui joue brille et montre un petit égaliseur. Le thème change en fondu.
+6. Les animations restent coupées si Windows les désactive, ou avec « Réduire les animations ».
+7. La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
+
 ## Version 3.0
 1. Interface entièrement nouvelle, aux couleurs du logo. La page Mixage montre les 4 pistes, leur volume, leur Mute, les 4 pads, Bruit et Retour casque.
 2. Page RGB : la table en 3D (vue 3D ou vue du dessus) change avec tes réglages. Onglets Anneau, Pads, Mute, Mix et Touches.
