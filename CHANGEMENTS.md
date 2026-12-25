@@ -1,5 +1,12 @@
 # Changements
 
+## Version 3.3
+1. Processeur : un niveau sonore qui bouge ne redessine plus que la page qui le montre, 15 fois par seconde au plus, et 2 fois par seconde quand la fenêtre n'est pas active. Avant, toute page était redessinée en continu dès qu'il y avait du son.
+2. Mémoire : elle est aussi rendue à Windows quand la fenêtre reste ouverte sans qu'on s'en serve (inactive, ou 8 secondes sans souris ni clavier).
+3. Animations : plus de page vide pendant une image au changement de page, tous les blocs arrivent ensemble, plus de rebond ni de texte qui tremble au survol.
+4. Les noms des onglets et des réglages restent lisibles pendant que la pastille glisse.
+5. La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
+
 ## Version 3.2
 1. Page Soundboard refaite : trois cartes avec leur titre, des pads plus grands en couleur, des curseurs et des listes plus lisibles.
 2. Animations à ressort, comme sur iPhone : elles partent vite, se posent en douceur et suivent ta souris sans à-coup. Les vagues et les reflets sont retirés.

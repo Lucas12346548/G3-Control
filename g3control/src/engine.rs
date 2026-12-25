@@ -357,12 +357,14 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
     let (mut seen_devices, mut last_check) = (String::new(), Instant::now());
     let (mut last_scan, mut last_sync, mut last_open) = (None::<Instant>, Instant::now(), None::<Instant>);
     let mut seen: [Option<u8>; 4] = [None; 4];
+    let (mut stale, mut last_meter) = (false, None::<Instant>);
     let mut pressed: [Option<Instant>; 4] = [None; 4];
     let due = |t: Option<Instant>, ms| t.map_or(true, |t| t.elapsed() > Duration::from_millis(ms));
     loop {
         let mut apply = [false; 4];
         let mut changed = false;
-        let mut meters = false;
+        // Niveaux sonores qui ont bougé : ceux des pistes, et celui de la voix
+        let (mut peaks, mut spoke) = (false, false);
         let shown = crate::tray::visible();
         // Table absente : on la recherche quand Windows annonce un nouveau périphérique, sinon toutes les 5 secondes.
         // La recherche parcourt tous les appareils USB : la faire sans arrêt coûtait du processeur.
@@ -540,7 +542,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             // La barre monte d'un coup et redescend doucement
             let voice = if shown { audio.level().max(s.voice * 0.7) } else { 0.0 };
             let voice = if voice < 0.01 { 0.0 } else { voice };
-            if (voice - s.voice).abs() > 0.02 || (voice == 0.0 && s.voice != 0.0) { meters = true; s.voice = voice; }
+            if (voice - s.voice).abs() > 0.02 || (voice == 0.0 && s.voice != 0.0) { spoke = true; s.voice = voice; }
             for i in 0..4 {
                 let first = targets.iter().find(|t| s.p.assign[i].contains(&t.0)).map(|t| &t.1);
                 // Volume changé dans Windows : l'écran et les LED suivent
@@ -558,7 +560,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                     }
                 }
                 let peak = if shown { targets.iter().filter(|t| s.p.assign[i].contains(&t.0)).map(|t| unsafe { t.1.peak() }).fold(0.0, f32::max) } else { 0.0 };
-                if (peak - s.peak[i]).abs() > 0.04 || (peak == 0.0 && s.peak[i] != 0.0) { meters = true; s.peak[i] = peak; }
+                if (peak - s.peak[i]).abs() > 0.04 || (peak == 0.0 && s.peak[i] != 0.0) { peaks = true; s.peak[i] = peak; }
             }
         }
         // Discord écoute-t-il le câble ou le micro directement ? Regardé seulement fenêtre ouverte.
@@ -606,19 +608,24 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         s.playing = playing;
         s.connected = dev.is_some();
         drop(s);
-        if (changed || meters) && shown { wake(); }
+        // Un niveau ne redessine que la page qui le montre, 15 fois par seconde au plus,
+        // et 2 fois par seconde quand la fenêtre n'est pas active. Le reste ne redessine rien.
+        let page = crate::tray::page();
+        stale |= (peaks && page == 0) || (spoke && page == 1);
+        let pause = if crate::tray::focused() { 66 } else { 500 };
+        if shown && (changed || (stale && due(last_meter, pause))) { wake(); (stale, last_meter) = (false, Some(Instant::now())); }
         // Mode jeu : regardé toutes les 2 secondes, seulement fenêtre ouverte
         if shown && last_game.elapsed() > Duration::from_secs(2) {
             last_game = Instant::now();
             let mut s = shared.lock().unwrap();
             if s.p.game_mode && crate::tray::game_over_window() { s.hide = true; drop(s); wake(); }
         }
-        // Fenêtre ouverte ou son en cours : on attend. Ensuite la mémoire est rendue, puis de nouveau
-        // toutes les 30 secondes si elle a regonflé au-delà d'un mégaoctet.
-        if shown || playing.iter().any(|&p| p) {
+        // On s'en sert ou un son joue : on attend. Ensuite la mémoire est rendue, fenêtre ouverte ou non,
+        // puis de nouveau toutes les 30 secondes si elle a regonflé.
+        if crate::tray::in_use() || playing.iter().any(|&p| p) {
             (next_trim, trimmed) = (Instant::now() + Duration::from_secs(3), false);
         } else if Instant::now() >= next_trim {
-            if !trimmed || unsafe { private_bytes() }.map_or(true, |b| b > 1_000_000) { trim_memory(); trimmed = true; }
+            if !trimmed || unsafe { private_bytes() }.map_or(true, |b| b > if shown { 4_000_000 } else { 1_000_000 }) { trim_memory(); trimmed = true; }
             next_trim = Instant::now() + Duration::from_secs(30);
         }
         // Les mesures ne sont affichées que dans la fenêtre. Fenêtre fermée : une ligne au journal toutes les 5 minutes.

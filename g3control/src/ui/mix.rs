@@ -181,8 +181,7 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
     let bright = (0.3 * a as f32 + 0.59 * b as f32 + 0.11 * c as f32) / 255.0;
     let shade = |dark: f32| lerp(lerp(lerp(color, Color32::BLACK, (dark + 0.3 * bright).min(0.75)), Color32::WHITE, 0.09 * hover), Color32::BLACK, 0.18 * down);
     let fill = if empty { lerp(well(), Color32::BLACK, 0.18 * down) } else { shade(0.3) };
-    let lift = if fx::motion() { 2.0 * hover * (1.0 - down) } else { 0.0 };
-    let body = r.shrink(1.0 + 2.5 * down).translate(vec2(0.0, -lift));
+    let body = r.shrink(1.0 + 2.0 * down);
     if view.page == 1 && view.sel == i { ui.painter().rect_stroke(r.expand(2.0), 18.0, Stroke::new(2.0_f32, th().text)); }
     // Halo de la couleur du pad : au survol, et qui respire pendant la lecture
     let playing = fx::flip(ui.ctx(), id.with("p"), s.playing[i]);

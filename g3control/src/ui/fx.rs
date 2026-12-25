@@ -5,9 +5,8 @@ use egui::epaint::shape_transform::adjust_colors;
 use egui::layers::ShapeIdx;
 use std::cell::Cell;
 
-/// Durée d'une arrivée et décalage entre deux éléments, en secondes (0,25 s au plus en tout)
-const ENTER: f64 = 0.18;
-const STEP: f64 = 0.017;
+/// Durée d'une arrivée de page, en secondes
+const ENTER: f64 = 0.16;
 
 thread_local! {
     /// Animations permises, heure de l'image, et début de l'arrivée de la page
@@ -48,18 +47,19 @@ pub fn spring(ctx: &egui::Context, id: Id, target: f32, response: f32, damping: 
 }
 /// Survol : réponse rapide, sans rebond
 pub fn hover(ctx: &egui::Context, id: Id, on: bool) -> f32 { spring(ctx, id, on as u8 as f32, 0.24, 1.0) }
-/// Interrupteur, sélection : glisse et se pose avec un très léger rebond
-pub fn flip(ctx: &egui::Context, id: Id, on: bool) -> f32 { spring(ctx, id, on as u8 as f32, 0.32, 0.82) }
-/// Appui : s'enfonce tout de suite, et revient en rebondissant au relâchement
+/// Interrupteur, sélection : glisse et se pose
+pub fn flip(ctx: &egui::Context, id: Id, on: bool) -> f32 { spring(ctx, id, on as u8 as f32, 0.26, 1.0) }
+/// Appui : s'enfonce tout de suite, et revient au relâchement
 pub fn press(ctx: &egui::Context, id: Id, down: bool) -> f32 {
-    if down { spring(ctx, id, 1.0, 0.14, 1.0) } else { spring(ctx, id, 0.0, 0.34, 0.55) }
+    if down { spring(ctx, id, 1.0, 0.14, 1.0) } else { spring(ctx, id, 0.0, 0.22, 1.0) }
 }
 
-/// Arrivée du k-ième élément de la page : de 0 (invisible) à 1 (en place)
-pub fn enter(ctx: &egui::Context, k: usize) -> f32 {
+/// Arrivée de la page : de 0 (invisible) à 1 (en place). Toute la page arrive d'un seul bloc :
+/// des éléments arrivant à des moments différents se détachaient de leurs cartes.
+pub fn enter(ctx: &egui::Context) -> f32 {
     let (motion, now, start) = FRAME.with(Cell::get);
     if !motion { return 1.0; }
-    let t = (now - start - k.min(4) as f64 * STEP) / ENTER;
+    let t = (now - start) / ENTER;
     if t < 1.0 { ctx.request_repaint(); }
     ease(t as f32)
 }
@@ -85,17 +85,18 @@ pub fn slide<R>(ui: &mut Ui, shown: f32, from: Vec2, content: impl FnOnce(&mut U
         let moved: Vec<_> = list.all_entries().skip(start).cloned().collect();
         for (i, mut entry) in moved.into_iter().enumerate() {
             entry.shape.translate(offset);
-            dim(&mut entry.shape, shown);
+            // Jamais invisible : partir de zéro faisait clignoter la page
+            dim(&mut entry.shape, 0.45 + 0.55 * shown);
             list.set(ShapeIdx(start + i), entry.clip_rect.translate(offset), entry.shape);
         }
     });
     out
 }
-/// Le k-ième bloc de la page : ils arrivent l'un après l'autre
-pub fn group<R>(ui: &mut Ui, k: usize, content: impl FnOnce(&mut Ui) -> R) -> R {
-    let shown = enter(ui.ctx(), k);
+/// Un bloc de la page : tous arrivent ensemble
+pub fn group<R>(ui: &mut Ui, _k: usize, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let shown = enter(ui.ctx());
     let side = SIDE.with(Cell::get);
-    slide(ui, shown, if side == 0.0 { vec2(0.0, 18.0) } else { vec2(34.0 * side, 6.0) }, content)
+    slide(ui, shown, if side == 0.0 { vec2(0.0, 8.0) } else { vec2(14.0 * side, 0.0) }, content)
 }
 fn dim(shape: &mut Shape, alpha: f32) {
     match shape {

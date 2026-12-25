@@ -299,23 +299,21 @@ fn pressable(ui: &Ui, resp: &Response, rect: Rect, id: Id, fill: Color32, color:
     let base = Color32::from_rgb(base[0] as u8, base[1] as u8, base[2] as u8);
     let shade = lerp(lerp(base, Color32::WHITE, if th().light { 0.0 } else { 0.1 * hover }), Color32::BLACK, if th().light { 0.05 * hover + 0.1 * down } else { 0.14 * down });
     // Au survol, l'élément se soulève et s'entoure d'un halo
-    let lift = if fx::motion() { 1.5 * hover * (1.0 - down) } else { 0.0 };
-    let rect = rect.shrink2(vec2(3.0, 2.0) * down).translate(vec2(0.0, -lift));
+    // Rien ne bouge au survol : un texte qui se déplace de moins d'un pixel tremble
+    let rect = rect.shrink2(vec2(2.0, 1.5) * down);
     fx::glow(ui.painter(), rect, 11.0, th().accent, 0.2 * hover, 7.0);
     (rect, shade, color)
 }
 /// Icône et texte centrés dans un bouton
-fn content(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, size: f32, color: Color32) { content_pop(ui, rect, icon, text, size, color, 1.0) }
-/// Comme `content`, avec une icône qui peut grossir un instant
-fn content_pop(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, size: f32, color: Color32, pop: f32) {
+fn content(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, size: f32, color: Color32) {
     let icon_size = 18.0_f32.min(rect.height() * 0.6);
     let room = rect.width() - 10.0;
     match (icon, text.is_empty()) {
-        (Some(i), true) => draw_icon(ui.painter(), i, rect.center(), icon_size * pop, color),
+        (Some(i), true) => draw_icon(ui.painter(), i, rect.center(), icon_size, color),
         (Some(i), false) => {
             let w = text_width(ui, text, size).min(room - icon_size - 6.0);
             let x = rect.center().x - (icon_size + 6.0 + w) / 2.0;
-            draw_icon(ui.painter(), i, pos2(x + icon_size / 2.0, rect.center().y), icon_size * pop, color);
+            draw_icon(ui.painter(), i, pos2(x + icon_size / 2.0, rect.center().y), icon_size, color);
             label(ui.painter(), pos2(x + icon_size + 6.0, rect.center().y), Align2::LEFT_CENTER, text, size, color, room - icon_size - 6.0);
         }
         (None, _) => label(ui.painter(), rect.center(), Align2::CENTER_CENTER, text, size, color, room),
@@ -414,7 +412,6 @@ fn swatches(ui: &mut Ui, at: egui::Pos2, width: f32, columns: usize, picture: f3
         let hover = fx::hover(ui.ctx(), id.with("h"), resp.hovered());
         let on = s.p.theme as usize == i;
         let lit = fx::flip(ui.ctx(), id.with("on"), on);
-        let tile = if fx::motion() { tile.expand(2.0 * hover).translate(vec2(0.0, -2.0 * hover)) } else { tile };
         fx::glow(ui.painter(), tile, 9.0, theme.accent, 0.55 * hover.max(lit), 9.0);
         preview(ui.painter(), tile, theme);
         ui.painter().add(Shape::closed_line(outline(tile.expand(1.5), 9.0), Stroke::new(1.0 + 1.5 * lit, lerp(th().line, th().text, lit.max(0.6 * hover)))));
@@ -617,8 +614,8 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
     // La pastille s'étire vers la page choisie : le bord de devant part le premier
     let chosen = places[view.page.min(4)];
     let ahead = if assets.side < 0.0 { [0.8, 1.15] } else { [1.15, 0.8] };
-    let left = fx::spring(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), 0.36 * ahead[0], 0.86);
-    let right = fx::spring(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), 0.36 * ahead[1], 0.86);
+    let left = fx::spring(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), 0.30 * ahead[0], 1.0);
+    let right = fx::spring(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), 0.30 * ahead[1], 1.0);
     let tab = Rect::from_min_max(pos2(bar.left() + left, chosen.top()), pos2(bar.left() + right.max(left + 30.0), chosen.bottom()));
     fx::glow(ui.painter(), tab, 17.0, Color32::WHITE, 0.3, 9.0);
     ui.painter().rect_filled(tab, 17.0, Color32::WHITE);
@@ -626,12 +623,15 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
         let resp = tabs[i].clone();
         let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered() && view.page != i);
         if hover > 0.0 { ui.painter().rect_filled(places[i], 17.0, Color32::from_white_alpha((hover * 30.0) as u8)); }
-        let on = view.page == i;
-        let color = if on { th().pill } else { Color32::from_white_alpha(215) };
-        // L'icône de la page choisie rebondit
-        let t = fx::since(ui.ctx(), Id::new(("nav-pop", i)), on, 0.24);
-        let pop = if on { 1.0 + 0.18 * (PI * t).sin() } else { 1.0 };
-        content_pop(ui, places[i], (!narrow).then_some(*icon), name, 14.0, color, pop);
+        // Deux encres : blanche partout, puis celle de la pastille seulement là où la pastille se trouve.
+        // Le nom reste lisible à chaque instant de son trajet.
+        content(ui, places[i], (!narrow).then_some(*icon), name, 14.0, Color32::from_gray(232));
+        if tab.intersects(places[i]) {
+            let whole = ui.clip_rect();
+            ui.set_clip_rect(tab.intersect(whole));
+            content(ui, places[i], (!narrow).then_some(*icon), name, 14.0, th().pill);
+            ui.set_clip_rect(whole);
+        }
         resp.on_hover_text(format!("Page {name}"));
     }
 
@@ -677,7 +677,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         let (target, m) = (s.peak[i], &mut assets.meter[i]);
         *m = if !motion { target } else if target > *m { *m + (target - *m) * (dt / 0.03).min(1.0) } else { (*m - dt * 1.1).max(target) };
         // 20 images par seconde suffisent pour un niveau
-        if (*m - target).abs() > 0.004 && view.page == 0 { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
+        if (*m - target).abs() > 0.004 && view.page == 0 && ctx.input(|x| x.focused) { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
     }
 
     let mut anchor = pos2(0.0, 0.0);

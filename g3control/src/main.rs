@@ -249,6 +249,15 @@ fn show(gui: &mut Option<Gui>, target: &EventLoopWindowTarget<Wake>, view: &mut 
     }
 }
 
+/// Ce qui montre qu'on se sert de la fenêtre : la souris, le clavier, ou elle devient active
+fn heard(event: &WindowEvent) {
+    match event {
+        WindowEvent::Focused(on) => tray::set_focus(*on),
+        WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. } => tray::touch(),
+        _ => {}
+    }
+}
+
 fn main() {
     // Question posée par l'installateur : le câble est-il déjà là ? Code 0 pour oui.
     if std::env::args().any(|a| a == "--has-cable") {
@@ -308,6 +317,7 @@ fn main() {
             }
             Event::WindowEvent { window_id, event } if popup.as_ref().map_or(false, |m| m.window.id() == window_id) => {
                 let Some(m) = popup.as_mut() else { return };
+                heard(&event);
                 match event {
                     WindowEvent::CloseRequested | WindowEvent::Focused(false) => popup = None,
                     WindowEvent::KeyboardInput { event: ref key, .. } if key.logical_key == Key::Named(NamedKey::Escape) => popup = None,
@@ -325,6 +335,7 @@ fn main() {
             }
             Event::WindowEvent { window_id, event } => {
                 let Some(g) = gui.as_mut().filter(|g| g.window.id() == window_id) else { return };
+                heard(&event);
                 match event {
                     WindowEvent::CloseRequested => {
                         if shared.lock().unwrap().p.quit_on_close { let _ = tx.send(Cmd::Quit); }
@@ -342,6 +353,8 @@ fn main() {
             }
             _ => {}
         }
+        if gui.is_none() && popup.is_none() { tray::set_focus(false); }
+        tray::set_page(view.page);
         tray::set_visible(popup.is_some() || gui.as_ref().map_or(false, |g| g.window.is_minimized() != Some(true)));
         let mut flow = ControlFlow::Wait;
         for g in gui.iter_mut().chain(popup.iter_mut()) {

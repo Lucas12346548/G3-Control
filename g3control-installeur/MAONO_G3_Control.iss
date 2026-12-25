@@ -1,7 +1,7 @@
 ; Installateur de G3 Control (logiciel indépendant pour la table MAONO G3).
 ; Il installe l'exécutable déjà compilé, sans modifier le logiciel.
 ; Compiler : ISCC.exe MAONO_G3_Control.iss   (après : python visuels.py)
-#define Version "3.2"
+#define Version "3.3"
 #define Exe "..\g3control\target\x86_64-pc-windows-gnu\release\g3control.exe"
 #ifndef CableUrl
   #define CableUrl "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"

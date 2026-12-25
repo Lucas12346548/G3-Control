@@ -225,7 +225,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     fx::group(ui, 1, |ui| {
     card(ui.painter(), tabs);
     // La pastille et son trait glissent d'un onglet à l'autre
-    let x = fx::spring(ui.ctx(), Id::new("tab-x"), view.tab as f32 * w, 0.34, 0.82);
+    let x = fx::spring(ui.ctx(), Id::new("tab-x"), view.tab as f32 * w, 0.28, 1.0);
     let slot = Rect::from_min_size(tabs.min + vec2(4.0 + x, 4.0), vec2(w, 58.0)).shrink(2.0);
     fx::glow(ui.painter(), slot, 12.0, th().accent, 0.45, 8.0);
     ui.painter().rect_filled(slot, 12.0, th().accent_bg);
@@ -240,8 +240,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         let lit = fx::flip(ui.ctx(), id.with("on"), on);
         if hover > 0.0 && !on { ui.painter().rect_filled(r.shrink(2.0), 12.0, Color32::from_white_alpha((hover * 16.0) as u8)); }
         let color = lerp(th().dim, th().text, lit.max(hover));
-        let pop = 1.0 + 0.3 * (PI * fx::since(ui.ctx(), id.with("pop"), on, 0.22)).sin() * if on { 1.0 } else { 0.0 };
-        draw_icon(ui.painter(), *icon, pos2(r.center().x, r.top() + 19.0 - 1.5 * hover), 20.0 * pop, color);
+        draw_icon(ui.painter(), *icon, pos2(r.center().x, r.top() + 19.0), 20.0, color);
         label(ui.painter(), pos2(r.center().x, r.top() + 41.0), Align2::CENTER_CENTER, name, 12.5, color, w - 4.0);
         if resp.clicked() { view.tab = i; view.focus = FIRST[i]; assets.flash = ui.input(|x| x.time); }
     }

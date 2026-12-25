@@ -1,7 +1,7 @@
 //! Icône près de l'horloge, démarrage automatique, instance unique.
 use crate::Wake;
 use winit::event_loop::EventLoopProxy;
-use std::{sync::{atomic::{AtomicBool, Ordering}, Mutex}, os::windows::process::CommandExt, process::Command};
+use std::{sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}, Mutex, OnceLock}, os::windows::process::CommandExt, process::Command, time::Instant};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, RECT};
@@ -21,6 +21,19 @@ fn open(h: Option<HWND>) -> bool { h.map_or(false, |h| unsafe { IsWindowVisible(
 static SHOWN: AtomicBool = AtomicBool::new(false);
 pub fn visible() -> bool { SHOWN.load(Ordering::Relaxed) }
 pub fn set_visible(on: bool) { SHOWN.store(on, Ordering::Relaxed); }
+/// Fenêtre active, page affichée et dernière action de l'utilisateur : le moteur s'en sert pour
+/// redessiner le moins possible et rendre la mémoire quand on ne s'en sert pas
+static FOCUS: AtomicBool = AtomicBool::new(false);
+static PAGE: AtomicUsize = AtomicUsize::new(0);
+static TOUCHED: AtomicU64 = AtomicU64::new(0);
+fn clock() -> u64 { static START: OnceLock<Instant> = OnceLock::new(); START.get_or_init(Instant::now).elapsed().as_millis() as u64 }
+pub fn touch() { TOUCHED.store(clock(), Ordering::Relaxed); }
+pub fn set_focus(on: bool) { FOCUS.store(on, Ordering::Relaxed); if on { touch(); } }
+pub fn focused() -> bool { FOCUS.load(Ordering::Relaxed) }
+pub fn set_page(page: usize) { PAGE.store(page, Ordering::Relaxed); }
+pub fn page() -> usize { PAGE.load(Ordering::Relaxed) }
+/// Quelqu'un s'en sert : fenêtre à l'écran, active, et touchée depuis moins de 8 secondes
+pub fn in_use() -> bool { visible() && focused() && clock().saturating_sub(TOUCHED.load(Ordering::Relaxed)) < 8000 }
 /// Mode jeu : un programme en plein écran sans barre de titre est devant, sur l'écran de la fenêtre de G3
 pub fn game_over_window() -> bool {
     let main = window();
