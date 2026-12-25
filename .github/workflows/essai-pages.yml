@@ -1,0 +1,44 @@
+name: Essai pages
+on:
+  push:
+    branches: [essai-processeur]
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compiler les deux versions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+          git worktree add ../ancienne "$(git log --format=%H --grep='^Version 3.3 ' -1)"
+          sh ../ancienne/g3control/build.sh
+          sh g3control/build.sh
+          mkdir -p sortie/ancien sortie/nouveau
+          cp ../ancienne/g3control/target/x86_64-pc-windows-gnu/release/g3control.exe sortie/ancien/
+          cp g3control/target/x86_64-pc-windows-gnu/release/g3control.exe sortie/nouveau/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: versions
+          path: sortie
+
+  mesurer:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: versions
+          path: .
+      - name: Mesurer
+        shell: pwsh
+        run: ./essais/pages.ps1
