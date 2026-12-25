@@ -1,7 +1,6 @@
 //! Les effets : ressorts façon Apple, halos et arrivées en cascade.
 //! Rien ne tourne au repos : une animation ne redemande une image que tant qu'elle bouge.
 use super::*;
-use egui::epaint::shape_transform::adjust_colors;
 use egui::layers::ShapeIdx;
 use std::cell::Cell;
 
@@ -14,6 +13,7 @@ thread_local! {
     /// Sens de l'arrivée : 1 depuis la droite, -1 depuis la gauche, 0 depuis le bas
     static SIDE: Cell<f32> = Cell::new(0.0);
     static CALM: Cell<bool> = Cell::new(false);
+    static BACK: std::cell::RefCell<Vec<Shape>> = Default::default();
 }
 pub fn begin(motion: bool, now: f64, start: f64, side: f32) { FRAME.with(|f| f.set((motion, now, start))); SIDE.with(|s| s.set(side)); CALM.with(|c| c.set(false)); }
 /// Une image sans aucun effet, pour le menu près de l'horloge
@@ -85,7 +85,7 @@ pub fn slide<R>(ui: &mut Ui, shown: f32, from: Vec2, content: impl FnOnce(&mut U
         let moved: Vec<_> = list.all_entries().skip(start).cloned().collect();
         for (i, mut entry) in moved.into_iter().enumerate() {
             entry.shape.translate(offset);
-            // Jamais invisible : partir de zéro faisait clignoter la page
+            // Seul le texte se révèle : rendre les cartes transparentes obligeait à tout mélanger pixel par pixel
             dim(&mut entry.shape, 0.45 + 0.55 * shown);
             list.set(ShapeIdx(start + i), entry.clip_rect.translate(offset), entry.shape);
         }
@@ -102,7 +102,7 @@ fn dim(shape: &mut Shape, alpha: f32) {
     match shape {
         Shape::Vec(list) => list.iter_mut().for_each(|s| dim(s, alpha)),
         Shape::Text(t) => t.opacity_factor *= alpha,
-        other => adjust_colors(other, &|c| *c = c.gamma_multiply(alpha)),
+        _ => {}
     }
 }
 
@@ -125,25 +125,31 @@ pub fn glow(p: &egui::Painter, r: Rect, radius: f32, color: Color32, alpha: f32,
     p.add(Shape::mesh(mesh));
 }
 /// Tache de lumière ronde, forte au centre et nulle au bord
-pub fn spot(p: &egui::Painter, c: egui::Pos2, radius: f32, color: Color32, alpha: f32) {
+pub fn spot(p: &egui::Painter, c: egui::Pos2, radius: f32, color: Color32, alpha: f32) { p.add(spot_shape(c, radius, color, alpha)); }
+fn spot_shape(c: egui::Pos2, radius: f32, color: Color32, alpha: f32) -> Shape {
     let mut mesh = Mesh::default();
     mesh.vertices.push(Vertex { pos: c, uv: WHITE_UV, color: fade(color, alpha) });
     const N: u32 = 32;
     for i in 0..N { let a = i as f32 / N as f32 * TAU; mesh.vertices.push(Vertex { pos: c + radius * vec2(a.cos(), a.sin()), uv: WHITE_UV, color: Color32::TRANSPARENT }); }
     for i in 0..N { mesh.indices.extend([0, 1 + i, 1 + (i + 1) % N]); }
-    p.add(Shape::mesh(mesh));
+    Shape::mesh(mesh)
 }
 
 /// Le fond de la fenêtre : un dégradé et deux taches de lumière aux couleurs du thème. Il ne bouge pas.
-pub fn backdrop(p: &egui::Painter, r: Rect) {
+pub fn backdrop(r: Rect) {
     let t = th();
     let mut mesh = Mesh::default();
     for (pos, color) in [(r.left_top(), t.bg), (r.right_top(), t.bg), (r.right_bottom(), t.bg2), (r.left_bottom(), t.bg2)] {
         mesh.vertices.push(Vertex { pos, uv: WHITE_UV, color });
     }
     mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-    p.add(Shape::mesh(mesh));
     let strength = if t.light { 0.16 } else { 0.2 };
-    spot(p, pos2(r.right() - r.width() * 0.08, r.top() + 40.0), r.width() * 0.42, t.accent2, strength);
-    spot(p, pos2(r.left() + r.width() * 0.1, r.bottom()), r.width() * 0.38, t.accent, strength);
+    let shapes = vec![
+        Shape::mesh(mesh),
+        spot_shape(pos2(r.right() - r.width() * 0.08, r.top() + 40.0), r.width() * 0.42, t.accent2, strength),
+        spot_shape(pos2(r.left() + r.width() * 0.1, r.bottom()), r.width() * 0.38, t.accent, strength),
+    ];
+    BACK.with(|b| *b.borrow_mut() = shapes);
 }
+/// Le fond demandé par la page : dessiné une seule fois à part, puis seulement recopié
+pub fn take_backdrop() -> Vec<Shape> { BACK.with(|b| std::mem::take(&mut *b.borrow_mut())) }

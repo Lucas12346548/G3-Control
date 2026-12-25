@@ -142,6 +142,10 @@ impl Gui {
         self.renderer.set_textures(&out.textures_delta);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         let background = if is_menu { theme::th().card } else { theme::th().bg };
+        // Le fond est à part : il ne change qu'avec la taille ou le thème
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.width as f32, size.height as f32) / out.pixels_per_point);
+        let back = self.ctx.tessellate(ui::take_backdrop().into_iter().map(|shape| egui::epaint::ClippedShape { clip_rect: screen, shape }).collect(), out.pixels_per_point);
+        self.renderer.set_back(&back, out.pixels_per_point, size.width as usize, size.height as usize, background);
         let changed = self.renderer.paint(&prims, out.pixels_per_point, size.width as usize, size.height as usize, background);
         self.renderer.free_textures(&out.textures_delta);
         // Le menu prend la hauteur de son contenu avant d'être montré

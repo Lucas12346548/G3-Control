@@ -1,5 +1,11 @@
 # Changements
 
+## Version 3.4
+1. Processeur : le dessin de la fenêtre prend environ deux fois moins de temps pendant les changements de page et les animations (mesuré : 12,9 ms puis 6,4 ms par image).
+2. Le fond de la fenêtre est calculé une seule fois, puis recopié. La fenêtre ouverte prend environ 3 Mo de plus, rendus à la fermeture.
+3. Au changement de page, les blocs glissent et seul le texte apparaît en fondu.
+4. La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
+
 ## Version 3.3
 1. Processeur : un niveau sonore qui bouge ne redessine plus que la page qui le montre, 15 fois par seconde au plus, et 2 fois par seconde quand la fenêtre n'est pas active. Avant, toute page était redessinée en continu dès qu'il y avait du son.
 2. Mémoire : elle est aussi rendue à Windows quand la fenêtre reste ouverte sans qu'on s'en serve (inactive, ou 8 secondes sans souris ni clavier).

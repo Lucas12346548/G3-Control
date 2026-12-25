@@ -111,10 +111,10 @@ fn scene(p: &egui::Painter, r: Rect, step: usize, time: f32) {
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets) {
     let motion = !s.p.reduce_motion && !view.still;
     let time = if motion { ctx.request_repaint_after(std::time::Duration::from_millis(50)); ctx.input(|x| x.time) as f32 } else { 0.0 };
-    egui::CentralPanel::default().frame(egui::Frame::none().fill(th().bg)).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
         let all = ui.max_rect();
         let card = Rect::from_center_size(all.center(), vec2((all.width() - 60.0).min(700.0), (all.height() - 40.0).min(520.0)));
-        fx::backdrop(ui.painter(), all);
+        fx::backdrop(all);
         fx::glow(ui.painter(), card, 18.0, th().accent, 0.25, 22.0);
         ui.painter().rect(card, 18.0, th().side, Stroke::new(1.0_f32, th().line));
         let inner = card.shrink(28.0);

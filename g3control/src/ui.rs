@@ -10,6 +10,7 @@ use std::{collections::HashMap, f32::consts::{PI, TAU}};
 
 mod board;
 mod fx;
+pub use fx::take_backdrop;
 mod lights;
 pub mod menu;
 mod mix;
@@ -681,7 +682,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
     }
 
     let mut anchor = pos2(0.0, 0.0);
-    egui::CentralPanel::default().frame(egui::Frame::none().fill(th().bg)).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
         let all = ui.max_rect();
         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
         if assets.page != view.page {
@@ -695,7 +696,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         fx::begin(motion, now, start, assets.side);
         let top = Rect::from_min_size(all.min, vec2(all.width(), 56.0));
         let body = Rect::from_min_max(pos2(all.left() + 16.0, top.bottom() + 10.0), all.max - vec2(16.0, 14.0));
-        fx::backdrop(ui.painter(), Rect::from_min_max(pos2(all.left(), top.bottom()), all.max));
+        fx::backdrop(Rect::from_min_max(pos2(all.left(), top.bottom()), all.max));
         match view.page {
             0 => anchor = mix::page(ui, body, s, view, assets, cmds, motion),
             1 => board::page(ui, body, s, view, cmds, motion),
