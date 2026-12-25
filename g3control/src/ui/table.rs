@@ -25,9 +25,6 @@ pub struct Table {
     passes: Vec<Pass>,
     look: Option<Look>,
     pub tex: Option<TextureHandle>,
-    /// Image d'avant, gardée le temps du fondu
-    pub old: Option<TextureHandle>,
-    pub changed: f64,
 }
 
 pub fn layout(top: bool) -> &'static Layout { if top { &TOP } else { &ISO } }
@@ -87,7 +84,7 @@ impl Table {
             let _ = ah;
             Pass { at: [dx0, dy0], size: [dx1 - dx0, dy1 - dy0], px: out }
         }).collect();
-        Some(Table { top, width, height, base, passes, look: None, tex: None, old: None, changed: -1.0 })
+        Some(Table { top, width, height, base, passes, look: None, tex: None })
     }
 
     fn compose(&self, look: &Look) -> ColorImage {
@@ -120,18 +117,10 @@ impl Table {
     }
 
     /// Recompose l'image seulement quand quelque chose a changé
-    pub fn update(&mut self, ctx: &egui::Context, look: Look, now: f64, motion: bool) {
-        let fading = self.old.is_some() && now - self.changed < 0.18;
-        if !fading { self.old = None; }
+    pub fn update(&mut self, ctx: &egui::Context, look: Look) {
         if self.look == Some(look) { return; }
-        // Glisser la luminosité ne relance pas le fondu à chaque pas
-        let fade = motion && self.look.map_or(false, |l| l.lights != look.lights);
         self.look = Some(look);
         let image = self.compose(&look);
-        if fade {
-            self.old = self.tex.take();
-            self.changed = now;
-        }
         match &mut self.tex {
             Some(t) => t.set(image, TextureOptions::LINEAR),
             None => self.tex = Some(ctx.load_texture("table", image, TextureOptions::LINEAR)),

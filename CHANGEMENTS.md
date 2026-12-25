@@ -1,5 +1,12 @@
 # Changements
 
+## Version 3.5
+1. Toutes les animations façon Apple sont retirées (ressorts, pages et blocs qui glissent, anneaux, égaliseur des pads).
+2. Nouvelles animations, courtes et légères : la pastille des onglets, les interrupteurs et le survol. Seul le petit élément touché bouge.
+3. Un changement de page redessine la fenêtre une seule fois, contre une dizaine de fois avant.
+4. Le thème et la photo de la table changent d'un coup, sans fondu. La présentation de départ ne se redessine plus en continu.
+5. La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
+
 ## Version 3.4
 1. Processeur : le dessin de la fenêtre prend environ deux fois moins de temps pendant les changements de page et les animations (mesuré : 12,9 ms puis 6,4 ms par image).
 2. Le fond de la fenêtre est calculé une seule fois, puis recopié. La fenêtre ouverte prend environ 3 Mo de plus, rendus à la fermeture.

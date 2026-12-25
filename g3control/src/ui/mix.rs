@@ -22,9 +22,8 @@ fn fader(ui: &mut Ui, rect: Rect, id: Id, shown: f32, meter: f32, enabled: bool,
     let hover = fx::hover(ui.ctx(), id.with("h"), enabled && (resp.hovered() || resp.dragged()));
     let x = rect.center().x - 12.0;
     let shown = picked.map_or(shown, |v| v as f32);
-    // La piste s'éteint en douceur quand elle est coupée
-    let dim = fx::flip(ui.ctx(), id.with("m"), !enabled || muted);
-    let held = fx::flip(ui.ctx(), id.with("g"), resp.dragged());
+    let dim = (!enabled || muted) as u8 as f32;
+    let held = resp.dragged() as u8 as f32;
     let [from, to] = th().gradient();
     let p = ui.painter();
     let groove = |from: f32, to: f32| Rect::from_min_max(pos2(x - 4.0, y(to)), pos2(x + 4.0, y(from)));
@@ -136,17 +135,10 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
         let (fill, text, color) = if muted { (RED, "Muet", Color32::WHITE) } else { (th().btn, "Mute", th().text) };
         let what = if mics { "le micro" } else { "le son" };
         let tip = if muted { format!("Réactiver {what} de la piste {}", i + 1) } else { format!("Couper {what} de la piste {}", i + 1) };
-        // Au changement : un anneau s'échappe du bouton ; coupée, la piste garde un halo rouge
-        let t = fx::since(ui.ctx(), Id::new(("mute-fx", i)), muted, 0.25);
-        let red = fx::flip(ui.ctx(), Id::new(("mute-red", i)), muted);
+        // Coupée, la piste garde un halo rouge
+        let red = muted as u8 as f32;
         fx::glow(ui.painter(), mute_rect, 10.0, RED, 0.55 * red, 8.0);
         if button(ui, mute_rect, Id::new(("mute", i)), fill, Some(icon), text, color).on_hover_text(tip).clicked() { cmds.push(Cmd::Mute(i)); }
-        if t < 1.0 {
-            let e = fx::ease(t);
-            let tone = if muted { RED } else { th().accent };
-            let ring = outline(mute_rect.expand(12.0 * e), 10.0 + 12.0 * e);
-            ui.painter().add(Shape::closed_line(ring, Stroke::new(3.0 * (1.0 - t), tone)));
-        }
     }
 }
 
@@ -155,7 +147,7 @@ fn key(ui: &mut Ui, r: Rect, id: &str, on: bool, icon: Icon, title: &str, state:
     let id = Id::new(id);
     let resp = ui.interact(r, id, Sense::click());
     let (body, shade, color) = pressable(ui, &resp, r, id, if on { th().accent_bg } else { well() }, th().text);
-    let lit = fx::flip(ui.ctx(), id.with("on"), on);
+    let lit = fx::switch(ui.ctx(), id.with("on"), on);
     fx::glow(ui.painter(), body, 16.0, th().accent, 0.4 * lit, 9.0);
     ui.painter().rect(body, 16.0, shade, Stroke::new(2.0_f32, lerp(th().line, th().accent, lit)));
     let c = body.center();
@@ -176,17 +168,16 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
     let [a, b, c] = pad.color;
     let color = Color32::from_rgb(a, b, c);
     let hover = fx::hover(ui.ctx(), id.with("h"), resp.hovered());
-    let down = fx::press(ui.ctx(), id.with("d"), resp.is_pointer_button_down_on());
+    let down = resp.is_pointer_button_down_on() as u8 as f32;
     // Un pad rempli garde sa couleur : on l'assombrit juste assez pour que le texte blanc reste lisible
     let bright = (0.3 * a as f32 + 0.59 * b as f32 + 0.11 * c as f32) / 255.0;
     let shade = |dark: f32| lerp(lerp(lerp(color, Color32::BLACK, (dark + 0.3 * bright).min(0.75)), Color32::WHITE, 0.09 * hover), Color32::BLACK, 0.18 * down);
     let fill = if empty { lerp(well(), Color32::BLACK, 0.18 * down) } else { shade(0.3) };
     let body = r.shrink(1.0 + 2.0 * down);
     if view.page == 1 && view.sel == i { ui.painter().rect_stroke(r.expand(2.0), 18.0, Stroke::new(2.0_f32, th().text)); }
-    // Halo de la couleur du pad : au survol, et qui respire pendant la lecture
-    let playing = fx::flip(ui.ctx(), id.with("p"), s.playing[i]);
-    let beat = if fx::motion() && s.playing[i] { ui.input(|x| x.time) as f32 } else { 0.0 };
-    if !empty { fx::glow(ui.painter(), body, 16.0, color, (0.22 + 0.33 * hover).max(playing * (0.65 + 0.3 * (beat * 5.0).sin())), 8.0 + 5.0 * playing); }
+    // Halo de la couleur du pad : au survol, et plus fort pendant la lecture
+    let playing = s.playing[i] as u8 as f32;
+    if !empty { fx::glow(ui.painter(), body, 16.0, color, (0.22 + 0.33 * hover).max(playing * 0.8), 8.0 + 5.0 * playing); }
     let edge = Stroke::new(2.0_f32, if empty { lerp(th().line, th().accent, hover) } else { lerp(color, Color32::WHITE, 0.15 + 0.25 * hover) });
     ui.painter().rect(body, 16.0, fill, edge);
     if !empty {
@@ -209,13 +200,8 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
         match (s.started[i], total) {
             (Some(start), Some(total)) if motion && total > 0.0 => {
                 progress_border(ui.painter(), body, 16.0, start.elapsed().as_secs_f32() / total, Stroke::new(4.0_f32, th().text));
-                // Petit égaliseur dans le coin, seulement pendant la lecture
-                for k in 0..4 {
-                    let h = 4.0 + 9.0 * (beat * (7.0 + 1.7 * k as f32) + k as f32 * 2.1).sin().abs();
-                    let x = body.right() - 30.0 + 5.0 * k as f32;
-                    ui.painter().rect_filled(Rect::from_min_max(pos2(x, body.top() + 22.0 - h), pos2(x + 3.0, body.top() + 22.0)), 1.5, th().text);
-                }
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+                // La bordure avance 10 fois par seconde : assez pour suivre le son
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
             _ => { ui.painter().rect_stroke(body, 16.0, Stroke::new(4.0_f32, th().text)); }
         }
@@ -234,10 +220,10 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     let tracks = Rect::from_min_max(body.min, pos2(body.right() - side - 12.0, body.bottom()));
     let inner = tracks.shrink(10.0);
     let w = (inner.width() - 3.0 * 8.0) / 4.0;
-    fx::group(ui, 0, |ui| card(ui.painter(), tracks));
+    card(ui.painter(), tracks);
     for i in 0..4 {
         let r = Rect::from_min_size(pos2(inner.left() + i as f32 * (w + 8.0), inner.top()), vec2(w, inner.height()));
-        fx::group(ui, i, |ui| track(ui, r, i, s, assets, cmds, motion, &mut anchor));
+        track(ui, r, i, s, assets, cmds, motion, &mut anchor);
     }
 
     let x = tracks.right() + 12.0;
@@ -245,7 +231,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     let news = ready.then_some(button_text);
     let below = 40.0 + 26.0 + if news.is_some() { 48.0 } else { 0.0 };
     let keys = Rect::from_min_max(pos2(x, body.top()), pos2(body.right(), body.bottom() - below - 10.0));
-    fx::group(ui, 4, |ui| {
+    {
         card(ui.painter(), keys);
         let grid = keys.shrink(12.0);
         let (kw, kh) = ((grid.width() - 10.0) / 2.0, (grid.height() - 20.0) / 3.0);
@@ -273,6 +259,6 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
             let r = Rect::from_min_size(pos2(x, line.bottom() + 6.0), vec2(side, 40.0));
             if primary(ui, r, Id::new("maj"), Some(Icon::Download), &format!("{action} la mise à jour")).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
         }
-    });
+    };
     anchor
 }

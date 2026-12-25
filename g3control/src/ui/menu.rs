@@ -30,9 +30,9 @@ fn four(ui: &mut Ui, height: f32) -> [Rect; 4] {
 
 /// Dessine le menu et rend la hauteur qu'il lui faut
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>) -> f32 {
-    prepare(ctx, s, view, assets);
+    prepare(ctx, s, assets);
     // Menu posé d'un coup : ni arrivée, ni vague, ni halo. Seuls le survol et les interrupteurs glissent.
-    fx::calm(ctx.input(|x| x.time));
+    fx::calm();
     let mut height = 0.0;
     egui::CentralPanel::default().frame(egui::Frame::none().fill(th().card)).show(ctx, |ui| {
         let all = ui.max_rect();
@@ -73,7 +73,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
             let mics = used && s.p.assign[i].iter().all(|a| is_mic(a));
             let resp = ui.interact(cell, Id::new(("m-mute", i)), Sense::click());
             let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered() && used);
-            let red = fx::flip(ui.ctx(), resp.id.with("m"), muted);
+            let red = fx::switch(ui.ctx(), resp.id.with("m"), muted);
             ui.painter().rect_filled(cell, 10.0, lerp(lerp(th().btn, th().text, 0.1 * hover), RED, red));
             let color = if muted { Color32::WHITE } else if used { th().text } else { th().off };
             let icon = match (mics, muted) { (true, true) => Icon::MicOff, (true, false) => Icon::Mic, _ => Icon::Speaker };

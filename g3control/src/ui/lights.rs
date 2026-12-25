@@ -32,7 +32,7 @@ fn look(s: &Shared, view: &View) -> Look {
 }
 
 /// L'image de la table : survol, clic sur une zone et fondu quand une couleur change
-fn preview(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &mut Assets, motion: bool) {
+fn preview(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &mut Assets) {
     let back = Color32::from_rgb(17, 18, 22);
     ui.painter().rect_filled(r, 16.0, back);
     // L'image remplit le cadre sans perdre ses bords
@@ -43,17 +43,13 @@ fn preview(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &mut Asset
     let now = ui.input(|x| x.time);
     let painter = ui.painter().with_clip_rect(r.shrink(1.0));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    let mut fading = false;
+    // La photo change d'un coup : un fondu redessinait cette grande image plusieurs fois
     if let Some(t) = &mut assets.table {
-        t.update(ui.ctx(), look(s, view), now, motion);
-        let k = ((now - t.changed) / 0.18).clamp(0.0, 1.0) as f32;
-        if let (Some(old), true) = (&t.old, k < 1.0) { painter.image(old.id(), image, uv, Color32::WHITE); fading = true; }
-        let alpha = if fading { Color32::from_white_alpha((255.0 * k) as u8) } else { Color32::WHITE };
-        if let Some(tex) = &t.tex { painter.image(tex.id(), image, uv, alpha); }
+        t.update(ui.ctx(), look(s, view));
+        if let Some(tex) = &t.tex { painter.image(tex.id(), image, uv, Color32::WHITE); }
     } else {
         note(ui, r.center(), Align2::CENTER_CENTER, "Image de la table indisponible", r.width());
     }
-    if fading { ui.ctx().request_repaint(); }
 
     // Zone survolée ou choisie
     let layout = table::layout(view.top);
@@ -64,13 +60,11 @@ fn preview(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &mut Asset
     };
     let resp = ui.interact(r, Id::new("table"), Sense::click());
     let over = resp.hover_pos().and_then(|p| { let q = (p - image.min) / scale; table::hit(view.top, q.x, q.y) });
-    let t = if motion { ((now - assets.flash) / 0.24).clamp(0.0, 1.0) as f32 } else { 1.0 };
-    let glow = 0.5 + 0.45 * (1.0 - t);
-    if t < 1.0 { ui.ctx().request_repaint(); }
-    // La zone choisie : tout l'anneau ne s'entoure qu'un instant
-    if view.focus == 0 { if t < 1.0 { trace(0, 0.7 * (1.0 - t)); } }
-    else if view.focus == 8 { trace(8, glow); trace(9, glow); }
-    else { trace(view.focus, glow); }
+    // La zone choisie : tout l'anneau ne s'entoure qu'un instant (deux images, pas d'animation)
+    let fresh = 0.3 - (now - assets.flash);
+    if view.focus == 0 { if fresh > 0.0 { trace(0, 0.6); ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(fresh)); } }
+    else if view.focus == 8 { trace(8, 0.7); trace(9, 0.7); }
+    else { trace(view.focus, 0.7); }
     if let Some(z) = over {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if z != 0 { trace(z, 0.95); }
@@ -214,18 +208,18 @@ fn tab_content(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>
     if device { cmds.push(Cmd::Device); }
 }
 
-pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>, motion: bool) {
+pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>) {
     let side = (body.width() * 0.33).clamp(316.0, 372.0);
     let picture = Rect::from_min_max(body.min, pos2(body.right() - side - 12.0, body.bottom()));
-    fx::group(ui, 0, |ui| preview(ui, picture, s, view, assets, motion));
+    preview(ui, picture, s, view, assets);
 
     let x = picture.right() + 12.0;
     let tabs = Rect::from_min_size(pos2(x, body.top()), vec2(side, 66.0));
     let w = (side - 8.0) / 5.0;
-    fx::group(ui, 1, |ui| {
+    {
     card(ui.painter(), tabs);
     // La pastille et son trait glissent d'un onglet à l'autre
-    let x = fx::spring(ui.ctx(), Id::new("tab-x"), view.tab as f32 * w, 0.28, 1.0);
+    let x = fx::slide_to(ui.ctx(), Id::new("tab-x"), view.tab as f32 * w, 0.14);
     let slot = Rect::from_min_size(tabs.min + vec2(4.0 + x, 4.0), vec2(w, 58.0)).shrink(2.0);
     fx::glow(ui.painter(), slot, 12.0, th().accent, 0.45, 8.0);
     ui.painter().rect_filled(slot, 12.0, th().accent_bg);
@@ -237,29 +231,28 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         let id = Id::new(("tab", i));
         let resp = ui.interact(r, id, Sense::click());
         let hover = fx::hover(ui.ctx(), id.with("h"), resp.hovered());
-        let lit = fx::flip(ui.ctx(), id.with("on"), on);
+        let lit = fx::switch(ui.ctx(), id.with("on"), on);
         if hover > 0.0 && !on { ui.painter().rect_filled(r.shrink(2.0), 12.0, Color32::from_white_alpha((hover * 16.0) as u8)); }
         let color = lerp(th().dim, th().text, lit.max(hover));
         draw_icon(ui.painter(), *icon, pos2(r.center().x, r.top() + 19.0), 20.0, color);
         label(ui.painter(), pos2(r.center().x, r.top() + 41.0), Align2::CENTER_CENTER, name, 12.5, color, w - 4.0);
         if resp.clicked() { view.tab = i; view.focus = FIRST[i]; assets.flash = ui.input(|x| x.time); }
     }
-    });
+    };
 
     let light = Rect::from_min_max(pos2(x, body.bottom() - 66.0), body.max);
     let middle = Rect::from_min_max(pos2(x, tabs.bottom() + 10.0), pos2(body.right(), light.top() - 10.0));
-    fx::group(ui, 2, |ui| {
+    {
         card(ui.painter(), middle);
-        let shown = fx::ease(fx::since(ui.ctx(), Id::new("tab-content"), view.tab, 0.22));
-        fx::slide(ui, shown, vec2(0.0, 18.0), |ui| area(ui, middle.shrink2(vec2(10.0, 10.0)), "light-tab", |ui| {
+            area(ui, middle.shrink2(vec2(10.0, 10.0)), "light-tab", |ui| {
             egui::ScrollArea::vertical().id_source(("tab", view.tab)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 4.0);
                 tab_content(ui, s, view, cmds);
             });
-        }));
-    });
+        });
+    };
 
-    fx::group(ui, 3, |ui| {
+    {
     card(ui.painter(), light);
     area(ui, light.shrink2(vec2(14.0, 9.0)), "brightness", |ui| {
         let w = ui.available_width();
@@ -268,5 +261,5 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
             .custom_parser(|t| t.trim().trim_end_matches('%').trim().parse().ok());
         if bar(ui, slider, w).changed() { cmds.push(Cmd::Device); }
     });
-    });
+    };
 }

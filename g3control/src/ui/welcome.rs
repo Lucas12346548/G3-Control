@@ -110,7 +110,8 @@ fn scene(p: &egui::Painter, r: Rect, step: usize, time: f32) {
 
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets) {
     let motion = !s.p.reduce_motion && !view.still;
-    let time = if motion { ctx.request_repaint_after(std::time::Duration::from_millis(50)); ctx.input(|x| x.time) as f32 } else { 0.0 };
+    // Les dessins sont fixes : la fenêtre ne se redessine que quand tu cliques
+    let time = 0.0;
     egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
         let all = ui.max_rect();
         let card = Rect::from_center_size(all.center(), vec2((all.width() - 60.0).min(700.0), (all.height() - 40.0).min(520.0)));
@@ -119,23 +120,13 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         ui.painter().rect(card, 18.0, th().side, Stroke::new(1.0_f32, th().line));
         let inner = card.shrink(28.0);
         let step = view.step.min(STEPS.len() - 1);
-        // Chaque étape arrive en glissant, du côté où l'on va
-        let now = ui.input(|x| x.time);
-        let (old, mut start) = assets.step.unwrap_or((step, now));
-        let mut side = assets.side;
-        if old != step { start = now; side = if step > old { 1.0 } else { -1.0 }; }
-        (assets.step, assets.side) = (Some((step, start)), side);
-        fx::begin(motion, now, start, side);
+        fx::begin(motion);
         fx::spot(ui.painter(), inner.min + vec2(26.0, 26.0), 48.0, th().accent, 0.4);
         assets.draw_logo(ui.painter(), Rect::from_min_size(inner.min, Vec2::splat(52.0)));
         let x = inner.left() + 68.0;
-        fx::group(ui, 0, |ui| {
         label(ui.painter(), pos2(x, inner.top() + 2.0), Align2::LEFT_TOP, STEPS[step].0, 24.0, th().text, inner.right() - x);
         label(ui.painter(), pos2(x, inner.top() + 33.0), Align2::LEFT_TOP, STEPS[step].1, 14.0, th().dim, inner.right() - x);
-
-        });
         let footer = inner.bottom() - 34.0;
-        fx::group(ui, 2, |ui| {
         if step == 0 {
             themes(ui, Rect::from_min_max(pos2(inner.left(), inner.top() + 88.0), pos2(inner.right(), footer - 6.0)), s);
         } else {
@@ -147,7 +138,6 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
                 label(ui.painter(), pos2(inner.left() + 20.0, y), Align2::LEFT_CENTER, point, 14.0, th().text, inner.width() - 20.0);
             }
         }
-        });
 
         let last = step == STEPS.len() - 1;
         let next = Rect::from_min_size(pos2(inner.right() - 130.0, footer), vec2(130.0, 34.0));
@@ -165,7 +155,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         // Le point de l'étape en cours s'allonge
         let mut x = inner.center().x - 62.0;
         for i in 0..STEPS.len() {
-            let t = fx::flip(ui.ctx(), Id::new(("dot", i)), i == step);
+            let t = fx::switch(ui.ctx(), Id::new(("dot", i)), i == step);
             let dot = Rect::from_min_size(pos2(x, footer + 14.0), vec2(7.0 + 15.0 * t, 7.0));
             ui.painter().rect_filled(dot, 3.5, lerp(th().off, th().accent, t));
             x = dot.right() + 8.0;

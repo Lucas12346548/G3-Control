@@ -33,7 +33,7 @@ Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peu
 
 Un clic droit sur l'icône ouvre le menu : les quatre sons, le mute des pistes, le soundboard et le mode jeu, sans ouvrir la fenêtre.
 
-Tu choisis parmi 23 thèmes, avec des boutons et des en-têtes en dégradé. Les animations sont à ressort, douces et rapides, et les pads brillent quand ils jouent.
+Tu choisis parmi 23 thèmes, avec des boutons et des en-têtes en dégradé. Les animations sont courtes et légères : seul le petit élément que tu touches bouge. Les pads brillent quand ils jouent.
 
 À la première installation, une présentation te fait choisir ton thème et te montre les fonctions. Tu peux la passer, et la revoir depuis Réglages.
 

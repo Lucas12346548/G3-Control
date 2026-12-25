@@ -75,22 +75,18 @@ pub struct Assets {
     meter_time: f64,
     page: usize,
     /// Début du fondu de la page ; vide à l'ouverture de la fenêtre
-    page_time: Option<f64>,
     picker: Option<usize>,
     theme: Option<u8>,
     table: Option<table::Table>,
     flash: f64,
     /// Passage d'un thème à l'autre en cours
     fading: bool,
-    /// Sens de l'arrivée de la page, et étape de la présentation avec son heure
-    side: f32,
-    step: Option<(usize, f64)>,
 }
 
 impl Assets {
     pub fn new(ctx: &egui::Context, logo: &[u8], page: usize) -> Self {
         let logo = ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([128, 128], logo), egui::TextureOptions::LINEAR);
-        Self { logo, icons: HashMap::new(), glide: [Glide { from: -1.0, to: -1.0, start: 0.0 }; 4], meter: [0.0; 4], meter_time: 0.0, page, page_time: None, picker: None, theme: None, table: None, flash: -1.0, fading: false, side: 0.0, step: None }
+        Self { logo, icons: HashMap::new(), glide: [Glide { from: -1.0, to: -1.0, start: 0.0 }; 4], meter: [0.0; 4], meter_time: 0.0, page, picker: None, theme: None, table: None, flash: -1.0, fading: false }
     }
     fn icon(&mut self, ctx: &egui::Context, path: &str) -> Option<TextureHandle> {
         self.icons.entry(path.to_string()).or_insert_with(|| {
@@ -291,15 +287,12 @@ fn button(ui: &mut Ui, rect: Rect, id: Id, fill: Color32, icon: Option<Icon>, te
 }
 /// Survol et clic d'une surface : sa place (un peu plus petite quand on appuie) et sa couleur
 fn pressable(ui: &Ui, resp: &Response, rect: Rect, id: Id, fill: Color32, color: Color32) -> (Rect, Color32, Color32) {
-    let ctx = ui.ctx();
-    let time = ctx.style().animation_time;
-    let hover = fx::hover(ctx, id.with("h"), resp.hovered());
-    let down = fx::press(ctx, id.with("d"), resp.is_pointer_button_down_on());
-    // La couleur de base change aussi en douceur (Mute, sélection)
-    let base: [f32; 3] = std::array::from_fn(|i| ctx.animate_value_with_time(id.with(i), fill[i] as f32, time));
-    let base = Color32::from_rgb(base[0] as u8, base[1] as u8, base[2] as u8);
+    let hover = fx::hover(ui.ctx(), id.with("h"), resp.hovered());
+    // L'appui répond tout de suite
+    let down = resp.is_pointer_button_down_on() as u8 as f32;
+    let base = fill;
     let shade = lerp(lerp(base, Color32::WHITE, if th().light { 0.0 } else { 0.1 * hover }), Color32::BLACK, if th().light { 0.05 * hover + 0.1 * down } else { 0.14 * down });
-    // Au survol, l'élément se soulève et s'entoure d'un halo
+    // Au survol, l'élément s'entoure d'un halo
     // Rien ne bouge au survol : un texte qui se déplace de moins d'un pixel tremble
     let rect = rect.shrink2(vec2(2.0, 1.5) * down);
     fx::glow(ui.painter(), rect, 11.0, th().accent, 0.2 * hover, 7.0);
@@ -378,11 +371,8 @@ fn dots(ui: &mut Ui, r: Rect, id: &str, colors: &[(&str, u32)], selected: Option
         let hover = fx::hover(ui.ctx(), resp.id.with("h"), resp.hovered());
         ui.painter().circle_filled(c, size / 2.0 - 1.0 + 1.5 * hover, rgb(hex));
         if selected == Some(i) {
-            // La bague se resserre autour de la couleur choisie
-            let t = fx::ease(fx::since(ui.ctx(), resp.id.with("on"), true, 0.2));
-            let t = if fx::since(ui.ctx(), Id::new((id, "chosen")), i, 0.2) < 1.0 { fx::ease(fx::since(ui.ctx(), Id::new((id, "chosen")), i, 0.2)) } else { t };
             fx::glow(ui.painter(), Rect::from_center_size(c, Vec2::splat(size)), size / 2.0, rgb(hex), 0.55, 7.0);
-            ui.painter().circle_stroke(c, size / 2.0 + 2.5 + 6.0 * (1.0 - t), Stroke::new(2.0_f32, th().text));
+            ui.painter().circle_stroke(c, size / 2.0 + 2.5, Stroke::new(2.0_f32, th().text));
         }
         if resp.on_hover_text(name).clicked() { picked = Some(i); }
     }
@@ -412,7 +402,7 @@ fn swatches(ui: &mut Ui, at: egui::Pos2, width: f32, columns: usize, picture: f3
         let resp = ui.interact(tile.expand2(vec2(2.0, 2.0)).with_max_y(tile.bottom() + 20.0), id, Sense::click());
         let hover = fx::hover(ui.ctx(), id.with("h"), resp.hovered());
         let on = s.p.theme as usize == i;
-        let lit = fx::flip(ui.ctx(), id.with("on"), on);
+        let lit = fx::switch(ui.ctx(), id.with("on"), on);
         fx::glow(ui.painter(), tile, 9.0, theme.accent, 0.55 * hover.max(lit), 9.0);
         preview(ui.painter(), tile, theme);
         ui.painter().add(Shape::closed_line(outline(tile.expand(1.5), 9.0), Stroke::new(1.0 + 1.5 * lit, lerp(th().line, th().text, lit.max(0.6 * hover)))));
@@ -455,15 +445,13 @@ fn segmented(ui: &mut Ui, rect: Rect, id: &str, choices: &[(&str, &str)], select
     picked
 }
 fn switch_shape(ui: &Ui, rect: Rect, id: Id, on: bool) {
-    let t = fx::flip(ui.ctx(), id, on);
+    let t = fx::switch(ui.ctx(), id, on);
     let p = ui.painter();
     fx::glow(p, rect, rect.height() / 2.0, th().accent, 0.35 * t, 6.0);
     p.rect_filled(rect, rect.height() / 2.0, lerp(th().off, th().accent, t));
-    // Le rond s'étire pendant le trajet
     let r = rect.height() / 2.0 - 3.0;
-    let stretch = 4.0 * t * (1.0 - t) * r;
     let x = rect.left() + 3.0 + r + (rect.width() - 6.0 - 2.0 * r) * t;
-    let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(2.0 * r + stretch, 2.0 * r));
+    let knob = Rect::from_center_size(pos2(x, rect.center().y), Vec2::splat(2.0 * r));
     p.rect_filled(knob, r, lerp(Color32::WHITE, th().on_accent, t));
 }
 fn is_mic(name: &str) -> bool { name == engine::MICRO || name.starts_with(engine::MIC_PREFIX) }
@@ -612,11 +600,10 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
     // Le clic d'abord : la pastille et les textes d'une même image parlent de la même page
     let tabs: [Response; 5] = std::array::from_fn(|i| ui.interact(places[i], Id::new(("nav", i)), Sense::click()));
     if let Some(i) = (0..5).find(|&i| tabs[i].clicked()) { view.page = i; ui.ctx().request_repaint(); }
-    // La pastille s'étire vers la page choisie : le bord de devant part le premier
+    // La pastille glisse vers la page choisie : seule cette barre est redessinée pendant le trajet
     let chosen = places[view.page.min(4)];
-    let ahead = if assets.side < 0.0 { [0.8, 1.15] } else { [1.15, 0.8] };
-    let left = fx::spring(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), 0.30 * ahead[0], 1.0);
-    let right = fx::spring(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), 0.30 * ahead[1], 1.0);
+    let left = fx::slide_to(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), 0.14);
+    let right = fx::slide_to(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), 0.14);
     let tab = Rect::from_min_max(pos2(bar.left() + left, chosen.top()), pos2(bar.left() + right.max(left + 30.0), chosen.bottom()));
     fx::glow(ui.painter(), tab, 17.0, Color32::WHITE, 0.3, 9.0);
     ui.painter().rect_filled(tab, 17.0, Color32::WHITE);
@@ -641,9 +628,6 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
     let text = if s.connected { "G3 connectée" } else { "G3 absente" };
     let room = if narrow { 0.0 } else { text_width(ui, text, 12.5) };
     let c = pos2(r.right() - 24.0 - room, r.center().y);
-    // Un anneau s'échappe du voyant quand la table se branche ou se débranche
-    let t = fx::since(ui.ctx(), Id::new("g3-link"), s.connected, 0.25);
-    if t < 1.0 { ui.painter().circle_stroke(c, 5.0 + 11.0 * fx::ease(t), Stroke::new(2.5 * (1.0 - t), dot)); }
     fx::spot(ui.painter(), c, 14.0, dot, 0.45);
     ui.painter().circle_filled(c, 5.0, dot);
     if !narrow { label(ui.painter(), c + vec2(10.0, 0.0), Align2::LEFT_CENTER, text, 12.5, ink, room + 4.0); }
@@ -652,18 +636,18 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
 }
 
 /// Thème et durée des animations, pour la fenêtre comme pour le menu
-fn prepare(ctx: &egui::Context, s: &Shared, view: &View, assets: &mut Assets) {
-    let motion = !s.p.reduce_motion && !view.still;
-    let fading = theme::update(s.p.theme, ctx.input(|x| x.time), motion);
+fn prepare(ctx: &egui::Context, s: &Shared, assets: &mut Assets) {
+    // Le thème change d'un coup : un fondu redessinait toute la fenêtre à chaque image
+    let fading = theme::update(s.p.theme, ctx.input(|x| x.time), false);
     if assets.theme != Some(s.p.theme) || fading || assets.fading { apply(ctx); ctx.request_repaint(); }
     (assets.theme, assets.fading) = (Some(s.p.theme), fading);
-    let time = if s.p.reduce_motion || view.still { 0.0 } else { 0.14 };
-    if ctx.style().animation_time != time { let mut st = (*ctx.style()).clone(); st.animation_time = time; ctx.set_style(st); }
+    // Les fondus d'egui (bulles d'aide, listes) sont coupés ; les animations de G3 sont dans fx
+    if ctx.style().animation_time != 0.0 { let mut st = (*ctx.style()).clone(); st.animation_time = 0.0; ctx.set_style(st); }
 }
 
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>) {
     let motion = !s.p.reduce_motion && !view.still;
-    prepare(ctx, s, view, assets);
+    prepare(ctx, s, assets);
     if s.p.welcome { assets.table = None; return welcome::draw(ctx, s, view, assets); }
     for i in 0..4 {
         let Some(&k) = (s.p.keys[i] as usize).checked_sub(1).and_then(|n| FKEYS.get(n)) else { continue };
@@ -685,22 +669,17 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
     egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
         let all = ui.max_rect();
         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-        if assets.page != view.page {
-            assets.side = if view.page > assets.page { 1.0 } else { -1.0 };
-            assets.page = view.page; assets.page_time = Some(now); assets.picker = None; view.flip = [false; 4];
-        }
-        let start = *assets.page_time.get_or_insert(now);
+        if assets.page != view.page { assets.page = view.page; assets.picker = None; view.flip = [false; 4]; }
         // Les images de la table ne restent en mémoire que sur sa page
         if view.page != 2 { assets.table = None; }
-        // Les blocs de la page arrivent l'un après l'autre, du côté de l'onglet choisi
-        fx::begin(motion, now, start, assets.side);
+        fx::begin(motion);
         let top = Rect::from_min_size(all.min, vec2(all.width(), 56.0));
         let body = Rect::from_min_max(pos2(all.left() + 16.0, top.bottom() + 10.0), all.max - vec2(16.0, 14.0));
         fx::backdrop(Rect::from_min_max(pos2(all.left(), top.bottom()), all.max));
         match view.page {
             0 => anchor = mix::page(ui, body, s, view, assets, cmds, motion),
             1 => board::page(ui, body, s, view, cmds, motion),
-            2 => lights::page(ui, body, s, view, assets, cmds, motion),
+            2 => lights::page(ui, body, s, view, assets, cmds),
             3 => settings::profiles(ui, body, s, view),
             _ => settings::page(ui, body, s, view, cmds),
         }

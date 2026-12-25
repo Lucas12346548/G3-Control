@@ -131,10 +131,10 @@ fn usage(ui: &mut Ui, s: &Shared) {
 pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
     let menu = Rect::from_min_size(body.min, vec2((body.width() * 0.22).clamp(196.0, 232.0), body.height()));
     let chosen = view.section.min(SECTIONS.len() - 1);
-    fx::group(ui, 0, |ui| {
+    {
         card(ui.painter(), menu);
         // La pastille de la catégorie glisse d'une ligne à l'autre
-        let y = fx::spring(ui.ctx(), Id::new("section-y"), chosen as f32 * 48.0, 0.28, 1.0);
+        let y = fx::slide_to(ui.ctx(), Id::new("section-y"), chosen as f32 * 48.0, 0.14);
         let pill = Rect::from_min_size(menu.min + vec2(10.0, 10.0 + y), vec2(menu.width() - 20.0, 42.0));
         let [from, to] = th().gradient();
         fx::glow(ui.painter(), pill, 10.0, th().accent, 0.3, 8.0);
@@ -160,18 +160,17 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
             }
             if resp.clicked() { view.section = i; }
         }
-    });
+    };
     let note_area = Rect::from_min_max(pos2(menu.left() + 14.0, menu.bottom() - 74.0), menu.max - vec2(14.0, 10.0));
-    fx::group(ui, 0, |ui| area(ui, note_area, "disclaimer", |ui| {
+    area(ui, note_area, "disclaimer", |ui| {
         ui.add(egui::Label::new(egui::RichText::new("Sans lien avec MAONO. Ferme MAONO Arena et les autres applis G3 avant d'utiliser G3 Control.").size(12.0).color(th().dim)).wrap(true));
-    }));
+    });
 
     let panel = Rect::from_min_max(pos2(menu.right() + 12.0, body.top()), body.max);
-    fx::group(ui, 1, |ui| {
+    {
         card(ui.painter(), panel);
         // Le contenu glisse à chaque changement de catégorie
-        let shown = fx::ease(fx::since(ui.ctx(), Id::new("section"), chosen, 0.22));
-        fx::slide(ui, shown, vec2(0.0, 18.0), |ui| {
+        {
             let inner = panel.shrink2(vec2(20.0, 16.0));
             label(ui.painter(), inner.min, Align2::LEFT_TOP, SECTIONS[chosen].0, 20.0, th().text, inner.width());
             note(ui, inner.min + vec2(0.0, 28.0), Align2::LEFT_TOP, SECTIONS[chosen].2, inner.width());
@@ -190,12 +189,12 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
                     }
                 });
             });
-        });
-    });
+        };
+    };
 }
 
 pub(super) fn profiles(ui: &mut Ui, body: Rect, s: &Shared, view: &mut View) {
-    fx::group(ui, 0, |ui| profile_card(ui, body, s, view));
+    profile_card(ui, body, s, view);
 }
 fn profile_card(ui: &mut Ui, body: Rect, s: &Shared, view: &mut View) {
     let r = Rect::from_center_size(body.center(), vec2(body.width().min(660.0), body.height().min(330.0)));
