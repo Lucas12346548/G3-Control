@@ -27,6 +27,25 @@ pub fn slide_to(ctx: &egui::Context, id: Id, target: f32, duration: f64) -> f32 
     if now - start < duration && from != to { ctx.request_repaint(); }
     at(from, to, start)
 }
+/// Se déclenche quand `on` passe de faux à vrai, puis avance de 0 à 1. Vide le reste du temps :
+/// rien n'est redessiné. La valeur déjà vraie à la première image ne déclenche rien.
+pub fn pulse(ctx: &egui::Context, id: Id, on: bool, duration: f64) -> Option<f32> {
+    let id = id.with("pulse");
+    let now = ctx.input(|x| x.time);
+    let (before, mut start) = ctx.data_mut(|d| d.get_temp::<(bool, f64)>(id)).unwrap_or((on, f64::MIN));
+    if on && !before { start = now; }
+    ctx.data_mut(|d| d.insert_temp(id, (on, start)));
+    let t = (now - start) / duration;
+    if !MOTION.with(Cell::get) || !(0.0..1.0).contains(&t) { return None; }
+    ctx.request_repaint();
+    Some(t as f32)
+}
+/// L'anneau qui part d'un élément et s'efface en s'élargissant de `reach` points
+pub fn ring(p: &egui::Painter, r: Rect, radius: f32, color: Color32, t: f32, reach: f32) {
+    let out = 1.0 - (1.0 - t) * (1.0 - t);
+    let grow = 1.0 + reach * out;
+    p.add(Shape::closed_line(outline(r.expand(grow), radius + grow), Stroke::new(0.5 + 2.0 * (1.0 - t), fade(color, 0.85 * (1.0 - t)))));
+}
 /// Survol d'un élément
 pub fn hover(ctx: &egui::Context, id: Id, on: bool) -> f32 { slide_to(ctx, id, on as u8 as f32, 0.09) }
 /// Interrupteur ou choix

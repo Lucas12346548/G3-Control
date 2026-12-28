@@ -240,7 +240,7 @@ unsafe fn managers() -> windows::core::Result<Vec<Watched>> {
     Ok(out)
 }
 /// Cibles pilotables, et noms à proposer dans le choix d'une piste
-unsafe fn scan(cache: &mut Cache, shown: bool, devices: String, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>, Vec<String>) {
+unsafe fn scan(cache: &mut Cache, shown: bool, active: bool, devices: String, mic: &str, wanted: &[String], pids: &mut HashMap<u32, (String, String)>, paths: &mut BTreeMap<String, String>) -> (Vec<(String, Target)>, Vec<String>, Vec<String>) {
     // Un périphérique gardé qui ne répond plus (pilote relancé) est repris tout de suite
     if cache.ends.iter().any(|(_, t)| t.get().is_none()) { cache.key.clear(); }
     let key = format!("{devices}|{mic}|{wanted:?}");
@@ -261,7 +261,7 @@ unsafe fn scan(cache: &mut Cache, shown: bool, devices: String, mic: &str, wante
     // une nouvelle, ou une fois par minute : la relire sans arrêt faisait monter la mémoire
     let asked = NEW_SESSION.swap(false, Relaxed);
     let mut fresh = Vec::new();
-    if shown || asked || !told || old(60) {
+    if active || asked || !told || old(if shown { 10 } else { 60 }) {
         cache.listed = Some(Instant::now());
         let mut seen = HashSet::new();
         cache.apps.clear();
@@ -366,6 +366,8 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         // Niveaux sonores qui ont bougé : ceux des pistes, et celui de la voix
         let (mut peaks, mut spoke) = (false, false);
         let shown = crate::tray::visible();
+        // Fenêtre ouverte mais pas active (tu joues sur l'autre écran) : le moteur va moins vite
+        let active = shown && crate::tray::focused();
         // Table absente : on la recherche quand Windows annonce un nouveau périphérique, sinon toutes les 5 secondes.
         // La recherche parcourt tous les appareils USB : la faire sans arrêt coûtait du processeur.
         if dev.is_none() && due(last_open, if shown || DEVICES.load(Relaxed) != tried { 1500 } else { 5000 }) { tried = DEVICES.load(Relaxed); dev = open(); last_open = Some(Instant::now());
@@ -376,7 +378,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
         match &dev {
             Some(d) => {
                 // La lecture rend la main dès que la table parle : attendre plus longtemps ne la ralentit pas
-                let mut wait = if shown { 20 } else { 250 };
+                let mut wait = if active { 20 } else if shown { 100 } else { 250 };
                 while reports.len() < 32 {
                     let mut buf = [0u8; 65];
                     match d.read_timeout(&mut buf, wait) {
@@ -386,7 +388,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                     }
                 }
             }
-            None => thread::sleep(Duration::from_millis(if shown { 100 } else { 300 })),
+            None => thread::sleep(Duration::from_millis(if active { 100 } else { 300 })),
         }
         cmds.extend(rx.try_iter());
         for &(buf, n) in &reports {
@@ -496,13 +498,13 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                     if let Some(d) = &dev { release(d); } std::process::exit(0); }
             }
         }
-        if due(last_scan, if shown { 2000 } else { 3000 }) {
+        if due(last_scan, if active { 2000 } else { 3000 }) {
             if last_purge.elapsed() > Duration::from_secs(60) { pids.clear(); last_purge = Instant::now(); }
             let mut paths = BTreeMap::new();
             let (mic, wanted) = { let s = shared.lock().unwrap();
                 let wanted: Vec<String> = s.p.assign.iter().flatten().filter(|a| a.starts_with(MIC_PREFIX)).cloned().collect();
                 (s.p.input.clone(), wanted) };
-            let (found, names, fresh) = unsafe { scan(&mut cache, shown, device_state(watched), &mic, &wanted, &mut pids, &mut paths) };
+            let (found, names, fresh) = unsafe { scan(&mut cache, shown, active, device_state(watched), &mic, &wanted, &mut pids, &mut paths) };
             targets = found;
             last_scan = Some(Instant::now());
             let mut s = shared.lock().unwrap();
@@ -524,7 +526,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             seen_mute[i] = Some(mute);
             if let Some(d) = &dev { if sent_level[i] != Some(level) && write(d, 0x202d + 3 * i as u16, level as u16) { sent_level[i] = Some(level); } }
         }
-        if last_sync.elapsed() > Duration::from_millis(if shown { 100 } else { 500 }) {
+        if last_sync.elapsed() > Duration::from_millis(if active { 100 } else if shown { 250 } else { 500 }) {
             last_sync = Instant::now();
             let mut s = shared.lock().unwrap();
             // Processus des pistes envoyées dans le micro ; « Volume principal » veut dire
@@ -563,8 +565,8 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 if (peak - s.peak[i]).abs() > 0.04 || (peak == 0.0 && s.peak[i] != 0.0) { peaks = true; s.peak[i] = peak; }
             }
         }
-        // Discord écoute-t-il le câble ou le micro directement ? Regardé seulement fenêtre ouverte.
-        if shown && due(last_discord, 3000) {
+        // Discord écoute-t-il le câble ou le micro directement ? Regardé seulement sur la page qui le dit.
+        if shown && crate::tray::page() == 1 && due(last_discord, 3000) {
             last_discord = Some(Instant::now());
             let now = crate::auto::discord_input();
             if now != told_discord { told_discord = now; journal(format!("Discord enregistre : {}", match now { Some(true) => "le câble", Some(false) => "un micro directement", None => "rien" })); }

@@ -85,7 +85,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         }
         line(ui);
         if row(ui, Icon::Stop, "Arrêter les sons", End::Nothing) { cmds.push(Cmd::Stop); }
-        if row(ui, Icon::Speaker, "Couper le soundboard", End::Toggle(s.p.board_mute)) { s.p.board_mute = !s.p.board_mute; cmds.push(Cmd::Volumes); }
+        if row(ui, Icon::Speaker, "Couper les sons", End::Toggle(s.p.board_mute)) { s.p.board_mute = !s.p.board_mute; cmds.push(Cmd::Volumes); }
         line(ui);
         if row(ui, Icon::Game, "Mode jeu", End::Toggle(s.p.game_mode)) { s.p.game_mode = !s.p.game_mode; }
         if row(ui, Icon::Power, "Démarrer avec Windows", End::Toggle(view.auto)) { view.auto = !view.auto; tray::set_autostart(view.auto); }

@@ -1,5 +1,5 @@
 # Mémoire et processeur sur un vrai Windows, fenêtre ouverte sur chaque page puis fermée :
-# ancienne interface (version 3.0) contre celle du dépôt. Sans table branchée.
+# version 3.5 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Write-Host "résolution inchangée : $_" }
@@ -67,11 +67,19 @@ function Preparer($reglages) {
     New-Item -ItemType Directory -Force $d | Out-Null
     [IO.File]::WriteAllText("$d\profile.json", $reglages)
 }
+# Une autre fenêtre passe devant : G3 reste ouvert mais n'est plus actif
+function Autre-Fenetre {
+    $n = Start-Process notepad -PassThru; Start-Sleep 3
+    [void][W]::SetForegroundWindow($n.MainWindowHandle)
+    return $n
+}
 
 foreach ($version in 'ancien', 'nouveau') {
     $exe = (Resolve-Path "$version/g3control.exe").Path
     $nom = @{ ancien = 'ancienne'; nouveau = 'nouvelle' }[$version]
     Preparer '{"welcome":false,"game_mode":false}'
+    # La fenêtre des nouveautés est testée à part, plus bas
+    [IO.File]::WriteAllText("$env:APPDATA\g3control\notes_vues.txt", '99.0')
     $script:p = Start-Process $exe -ArgumentList '--background' -PassThru
     Mesurer "$nom, jamais ouverte" 30
     Start-Process $exe | Out-Null; Start-Sleep 5
@@ -80,6 +88,9 @@ foreach ($version in 'ancien', 'nouveau') {
     Write-Host "fenêtre : $($r.Right) x $($r.Bottom)"
     Mesurer "$nom, page Mixage"
     Photo "$nom-mixage"
+    $n = Autre-Fenetre
+    Mesurer "$nom, fenêtre ouverte mais pas active"
+    Stop-Process -Id $n.Id -Force; [void][W]::SetForegroundWindow([W]::Main($p.Id)); Start-Sleep 2
     if ($version -eq 'nouveau') {
         foreach ($page in @(@('Soundboard', 440), @('RGB', 540), @('Profils', 630), @('Réglages', 725), @('Mixage', 325))) {
             Clic $page[1] 28
@@ -98,3 +109,20 @@ foreach ($version in 'ancien', 'nouveau') {
     Mesurer "$nom, après 3 ouvertures de plus puis fermée" 20
     Stop-Process -Id $p.Id -Force; Start-Sleep 3
 }
+
+# Les nouveautés : montrées une fois après la mise à jour, jamais au lancement suivant
+$exe = (Resolve-Path "nouveau/g3control.exe").Path
+$vues = "$env:APPDATA\g3control\notes_vues.txt"
+Preparer '{"welcome":false,"game_mode":false}'
+$script:p = Start-Process $exe -PassThru; Start-Sleep 6
+Photo 'nouveautes-ouvertes'
+if (-not (Test-Path $vues)) { throw 'les nouveautés ne sont pas notées comme lues' }
+Write-Host "RESULTAT nouveautés affichées, version notée $(Get-Content $vues)"
+Mesurer "nouvelle, nouveautés ouvertes"
+$r = New-Object W+RECT; [void][W]::GetClientRect([W]::Main($p.Id), [ref]$r)
+Clic ([int]($r.Right / 2) + 203) ([int]($r.Bottom / 2) + 210)
+Photo 'nouveautes-fermees'
+Stop-Process -Id $p.Id -Force; Start-Sleep 3
+$script:p = Start-Process $exe -PassThru; Start-Sleep 6
+Photo 'nouveautes-relance'
+Stop-Process -Id $p.Id -Force

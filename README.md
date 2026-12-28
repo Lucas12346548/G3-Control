@@ -33,7 +33,7 @@ Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peu
 
 Un clic droit sur l'icône ouvre le menu : les quatre sons, le mute des pistes, le soundboard et le mode jeu, sans ouvrir la fenêtre.
 
-Tu choisis parmi 23 thèmes, avec des boutons et des en-têtes en dégradé. Les animations sont courtes et légères : seul le petit élément que tu touches bouge. Les pads brillent quand ils jouent.
+Tu choisis parmi 23 thèmes, avec des boutons et des en-têtes en dégradé. Les animations sont courtes et légères : un anneau part du bouton cliqué, de la piste coupée ou du pad qui démarre, et un trait file sous l'en-tête au changement de page. Elles ne redessinent que ces petites zones.
 
 À la première installation, une présentation te fait choisir ton thème et te montre les fonctions. Tu peux la passer, et la revoir depuis Réglages.
 
@@ -194,7 +194,7 @@ Les images de cette page viennent d'un ordinateur de test, sans table branchée,
 
 Depuis la version 2.3, quand une nouvelle version sort, un bouton "Installer" apparaît dans le logiciel et dans le menu près de l'horloge. Le logiciel télécharge l'installateur, vérifie sa signature et son SHA-256, l'installe puis se rouvre. Tes réglages sont gardés.
 
-Il cherche 20 secondes après son lancement, puis une fois par jour, sur GitHub, dans un processus à part. Cette fonction est active seulement dans les versions publiées avec la clé de signature. Les changements sont dans [CHANGEMENTS.md](CHANGEMENTS.md).
+Il cherche 20 secondes après son lancement, puis une fois par jour, sur GitHub, dans un processus à part. Cette fonction est active seulement dans les versions publiées avec la clé de signature. Après une mise à jour, une fenêtre montre une seule fois ce qui a changé. Réglages, puis Mise à jour, garde l'historique, lisible sans Internet. Les notes viennent de [CHANGEMENTS.md](CHANGEMENTS.md).
 
 ## Pour aller plus loin
 

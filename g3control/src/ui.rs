@@ -14,6 +14,8 @@ pub use fx::take_backdrop;
 mod lights;
 pub mod menu;
 mod mix;
+mod news;
+pub use news::News;
 mod settings;
 pub mod table;
 mod welcome;
@@ -61,6 +63,8 @@ pub struct View {
     section: usize,
     /// Windows a coupé les animations
     pub still: bool,
+    /// Fenêtre des nouveautés ou historique, quand elle est ouverte
+    pub news: Option<News>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -132,7 +136,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Link, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Upload, Window, Game, Sliders, Ring, Keys, Dots, Trash, Note }
+pub enum Icon { Link, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Upload, Window, Game, Sliders, Ring, Keys, Dots, Trash, Note, Sparkle, Wrench, Bug, Bolt, Close }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color32) {
     let at = |x: f32, y: f32| pos2(c.x + x * s, c.y + y * s);
@@ -221,6 +225,22 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color3
             p.line_segment([at(-0.08, 0.28), at(-0.08, -0.32)], w); p.line_segment([at(0.42, 0.18), at(0.42, -0.42)], w);
             p.line_segment([at(-0.08, -0.32), at(0.42, -0.42)], Stroke::new(w.width * 2.0, color));
         }
+        Icon::Close => { p.line_segment([at(-0.3, -0.3), at(0.3, 0.3)], w); p.line_segment([at(-0.3, 0.3), at(0.3, -0.3)], w); }
+        // Une grande étoile à quatre branches et une petite
+        Icon::Sparkle => for (x, y, r) in [(-0.08, 0.06, 0.4_f32), (0.3, -0.3, 0.17)] {
+            let points: Vec<_> = (0..8).map(|k| { let a = k as f32 * TAU / 8.0; let d = if k % 2 == 0 { r } else { r * 0.3 }; at(x + d * a.cos(), y + d * a.sin()) }).collect();
+            p.add(Shape::closed_line(points, w));
+        },
+        Icon::Wrench => {
+            arc(-0.18, -0.18, 0.22, PI * 0.45, PI * 2.05);
+            p.line_segment([at(-0.04, -0.04), at(0.34, 0.34)], Stroke::new(w.width * 2.2, color));
+        }
+        Icon::Bug => {
+            p.rect_stroke(rect(-0.2, -0.2, 0.2, 0.42), 0.2 * s, w);
+            arc(0.0, -0.22, 0.16, PI, TAU);
+            for y in [-0.06, 0.12, 0.3] { p.line_segment([at(-0.44, y), at(-0.2, y)], w); p.line_segment([at(0.2, y), at(0.44, y)], w); }
+        }
+        Icon::Bolt => { p.add(Shape::closed_line(vec![at(0.08, -0.46), at(-0.3, 0.08), at(-0.02, 0.08), at(-0.1, 0.46), at(0.3, -0.1), at(0.02, -0.1)], w)); }
         Icon::Ring => { p.rect_stroke(rect(-0.44, -0.3, 0.44, 0.3), 0.22 * s, w); }
         Icon::Keys => { p.rect_stroke(rect(-0.44, -0.28, -0.06, 0.28), 1.5, w); p.rect_stroke(rect(0.06, -0.28, 0.44, 0.28), 1.5, w); }
         Icon::Dots => for x in [-0.32, 0.0, 0.32] { p.circle_filled(at(x, 0.0), 0.11 * s, color); }
@@ -295,6 +315,8 @@ fn pressable(ui: &Ui, resp: &Response, rect: Rect, id: Id, fill: Color32, color:
     // Au survol, l'élément s'entoure d'un halo
     // Rien ne bouge au survol : un texte qui se déplace de moins d'un pixel tremble
     let rect = rect.shrink2(vec2(2.0, 1.5) * down);
+    // Au clic, un anneau part du bouton
+    if let Some(t) = fx::pulse(ui.ctx(), id, resp.clicked(), 0.28) { fx::ring(ui.painter(), rect, 11.0, th().accent, t, 6.0); }
     fx::glow(ui.painter(), rect, 11.0, th().accent, 0.2 * hover, 7.0);
     (rect, shade, color)
 }
@@ -635,6 +657,19 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
         .on_hover_text(if s.connected { "La MAONO G3 est connectée" } else { "Branche la MAONO G3 en USB" });
 }
 
+/// Au changement de page, un trait de lumière file sous l'en-tête. Seule cette ligne est redessinée.
+fn sweep(ui: &Ui, top: Rect, page: usize) {
+    let mut t = None;
+    for i in 0..PAGES.len() { t = t.or(fx::pulse(ui.ctx(), Id::new(("sweep", i)), page == i, 0.32)); }
+    let Some(t) = t else { return };
+    let out = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+    let (half, y) = (top.width() / 2.0 * out, top.bottom() + 1.5);
+    let c = pos2(top.center().x, y);
+    let color = th().accent;
+    let color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (255.0 * (1.0 - t * t)) as u8);
+    ui.painter().line_segment([c - vec2(half, 0.0), c + vec2(half, 0.0)], Stroke::new(3.0_f32, color));
+}
+
 /// Thème et durée des animations, pour la fenêtre comme pour le menu
 fn prepare(ctx: &egui::Context, s: &Shared, assets: &mut Assets) {
     // Le thème change d'un coup : un fondu redessinait toute la fenêtre à chaque image
@@ -684,6 +719,9 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
             _ => settings::page(ui, body, s, view, cmds),
         }
         header(ui, top, s, view, assets);
+        sweep(ui, top, view.page);
     });
+    if view.news.is_some() { assets.picker = None; }
     picker(ctx, s, assets, cmds, anchor);
+    news::draw(ctx, view, motion);
 }

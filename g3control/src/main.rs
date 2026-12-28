@@ -5,6 +5,7 @@ mod capture;
 mod theme;
 mod engine;
 mod icons;
+mod notes;
 mod render;
 mod sound;
 mod table_data;
@@ -263,6 +264,9 @@ fn heard(event: &WindowEvent) {
 }
 
 fn main() {
+    // Si le logiciel plante, la raison est écrite dans le journal au lieu de disparaître avec lui
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| { engine::journal(format!("PLANTAGE {} : {panic}", env!("CARGO_PKG_VERSION"))); usual(panic); }));
     // Question posée par l'installateur : le câble est-il déjà là ? Code 0 pour oui.
     if std::env::args().any(|a| a == "--has-cable") {
         std::process::exit(!names(false).iter().any(|n| is_cable_in(n)) as i32);
@@ -298,7 +302,10 @@ fn main() {
     tray::spawn(event, proxy.clone(), ICON);
     let p3 = Mutex::new(proxy.clone());
     update::start(move || { let _ = p3.lock().unwrap().send_event(Wake::Changed); });
+    let new_install = shared.lock().unwrap().p.welcome;
     let mut view = ui::View::default();
+    // Après une mise à jour, les nouveautés attendent la prochaine ouverture de la fenêtre
+    view.news = notes::pending(&data_dir(), new_install).map(ui::News::after_update);
     // En arrière-plan, aucune interface n'est chargée tant qu'on ne la demande pas
     let mut gui = if background { None } else { Gui::new(&event_loop, &mut view) };
     // Une fenêtre cachée ne reçoit pas de demande de dessin : la première image est faite ici

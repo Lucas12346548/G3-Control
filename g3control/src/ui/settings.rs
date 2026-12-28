@@ -109,15 +109,16 @@ fn hardware(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
     if s.msg.starts_with("Diagnostic") { ui.add_space(8.0); ui.colored_label(th().dim, s.msg.as_str()); }
 }
 
-fn updates(ui: &mut Ui) {
+fn updates(ui: &mut Ui, view: &mut View) {
     let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
     if !update::enabled() {
         row(ui, 0.0, version, "");
-        return;
+    } else {
+        let (text, action, ready) = update_state();
+        if action.is_empty() { row(ui, 0.0, version, &text); }
+        else if button_row(ui, version, &text, action, "update", ready) { if ready { update::install(); } else { update::look(); } }
     }
-    let (text, action, ready) = update_state();
-    if action.is_empty() { row(ui, 0.0, version, &text); }
-    else if button_row(ui, version, &text, action, "update", ready) { if ready { update::install(); } else { update::look(); } }
+    if button_row(ui, "Historique des mises à jour", "Les nouveautés de chaque version", "Voir", "history", false) { view.news = Some(News::history()); ui.ctx().request_repaint(); }
 }
 
 fn usage(ui: &mut Ui, s: &Shared) {
@@ -184,7 +185,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
                         0 => startup(ui, s, view),
                         1 => appearance(ui, s, view),
                         2 => hardware(ui, s, view, cmds),
-                        3 => updates(ui),
+                        3 => updates(ui, view),
                         _ => usage(ui, s),
                     }
                 });

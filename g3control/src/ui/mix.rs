@@ -138,6 +138,7 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
         // Coupée, la piste garde un halo rouge
         let red = muted as u8 as f32;
         fx::glow(ui.painter(), mute_rect, 10.0, RED, 0.55 * red, 8.0);
+        if let Some(t) = fx::pulse(ui.ctx(), Id::new(("muted", i)), muted, 0.4) { fx::ring(ui.painter(), mute_rect, 10.0, RED, t, 9.0); }
         if button(ui, mute_rect, Id::new(("mute", i)), fill, Some(icon), text, color).on_hover_text(tip).clicked() { cmds.push(Cmd::Mute(i)); }
     }
 }
@@ -177,6 +178,7 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
     if view.page == 1 && view.sel == i { ui.painter().rect_stroke(r.expand(2.0), 18.0, Stroke::new(2.0_f32, th().text)); }
     // Halo de la couleur du pad : au survol, et plus fort pendant la lecture
     let playing = s.playing[i] as u8 as f32;
+    if let Some(t) = fx::pulse(ui.ctx(), id, s.playing[i], 0.4) { fx::ring(ui.painter(), body, 16.0, lerp(color, Color32::WHITE, 0.35), t, 9.0); }
     if !empty { fx::glow(ui.painter(), body, 16.0, color, (0.22 + 0.33 * hover).max(playing * 0.8), 8.0 + 5.0 * playing); }
     let edge = Stroke::new(2.0_f32, if empty { lerp(th().line, th().accent, hover) } else { lerp(color, Color32::WHITE, 0.15 + 0.25 * hover) });
     ui.painter().rect(body, 16.0, fill, edge);
