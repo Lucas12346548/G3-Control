@@ -1,8 +1,8 @@
 //! Les notes de version. Elles viennent de CHANGEMENTS.md, le même fichier que les releases GitHub :
 //! il est copié dans le logiciel à la compilation, donc elles se lisent sans Internet.
+use crate::i18n;
 use std::{fs, path::Path};
 
-const TEXT: &str = include_str!("../../CHANGEMENTS.md");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// La dernière version dont les notes ont été montrées, à côté des réglages mais hors du profil :
 /// un profil importé d'un autre PC ne doit rien changer ici
@@ -21,17 +21,18 @@ pub fn number(v: &str) -> Option<Number> {
 pub enum Kind { New, Better, Fix, Speed, Look }
 impl Kind {
     pub const ALL: [Kind; 5] = [Kind::New, Kind::Better, Kind::Fix, Kind::Speed, Kind::Look];
-    pub fn title(self) -> &'static str {
-        match self { Kind::New => "Nouveautés", Kind::Better => "Améliorations", Kind::Fix => "Corrections", Kind::Speed => "Performances", Kind::Look => "Interface" }
+    fn key(self) -> &'static str {
+        match self { Kind::New => "notes.new", Kind::Better => "notes.better", Kind::Fix => "notes.fix", Kind::Speed => "notes.speed", Kind::Look => "notes.look" }
     }
+    pub fn title(self) -> &'static str { i18n::tr(self.key()) }
 }
 
 pub struct Item { pub title: &'static str, pub text: &'static str }
 pub struct Release { pub name: &'static str, pub number: Number, pub groups: Vec<(Kind, Vec<Item>)>, pub remarks: Vec<&'static str> }
 
 /// Les versions qui ont des notes, de la plus récente à la plus ancienne
-pub fn all() -> Vec<Release> { parse(TEXT) }
-fn parse(text: &'static str) -> Vec<Release> {
+pub fn all() -> Vec<Release> { parse(i18n::LANGS[i18n::active()].notes, i18n::active()) }
+fn parse(text: &'static str, lang: usize) -> Vec<Release> {
     let mut list: Vec<Release> = Vec::new();
     let (mut inside, mut hidden, mut kind) = (false, false, None);
     for line in text.lines() {
@@ -49,10 +50,11 @@ fn parse(text: &'static str) -> Vec<Release> {
             }
         } else if !inside || line.is_empty() {
         } else if let Some(title) = line.strip_prefix("### ") {
-            kind = Kind::ALL.into_iter().find(|k| k.title() == title.trim());
+            kind = Kind::ALL.into_iter().find(|k| i18n::text_in(lang, k.key()) == title.trim());
         } else if let Some(release) = list.last_mut() {
             let Some(line) = line.strip_prefix("- ") else { release.remarks.push(line); continue };
-            let item = line.strip_prefix("**").and_then(|l| l.split_once("** : ")).map_or(Item { title: "", text: line }, |(title, text)| Item { title, text });
+            // « **Titre** : texte » en français, « **Title**: text » ailleurs
+            let item = line.strip_prefix("**").and_then(|l| l.split_once("**")).and_then(|(t, rest)| Some((t, rest.trim_start().strip_prefix(':')?.trim()))).map_or(Item { title: "", text: line }, |(title, text)| Item { title, text });
             // Sans catégorie connue, la ligne reste visible dans les améliorations
             let kind = kind.unwrap_or(Kind::Better);
             match release.groups.iter_mut().find(|g| g.0 == kind) { Some(g) => g.1.push(item), None => release.groups.push((kind, vec![item])) }
@@ -110,6 +112,15 @@ mod tests {
         assert!(list.windows(2).all(|w| w[0].number > w[1].number));
         assert!(list.iter().flat_map(|r| &r.groups).flat_map(|g| &g.1).all(|i| !i.title.is_empty() && !i.text.is_empty()));
         assert_eq!(list.last().unwrap().name, "1.70");
+    }
+
+    /// Les notes traduites disent la même chose : mêmes versions, mêmes catégories, autant de lignes
+    #[test]
+    fn same_notes_in_every_language() {
+        let shape = |i: usize| parse(i18n::LANGS[i].notes, i).iter()
+            .map(|r| (r.number, r.groups.iter().map(|g| (Kind::ALL.iter().position(|k| *k == g.0), g.1.len(), g.1.iter().all(|x| !x.title.is_empty()))).collect::<Vec<_>>(), r.remarks.len()))
+            .collect::<Vec<_>>();
+        for i in 1..i18n::LANGS.len() { assert_eq!(shape(0), shape(i), "{}", i18n::LANGS[i].code); }
     }
 
     #[test]

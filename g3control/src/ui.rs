@@ -1,5 +1,6 @@
 //! L'interface : en-tête, briques communes et changement de page. Chaque page a son fichier dans ui/.
 use crate::update;
+use crate::i18n::{tr, trf};
 use crate::engine::{self, Cmd, Shared};
 use crate::sound::*;
 use crate::theme::{self, th};
@@ -11,6 +12,7 @@ use std::{collections::HashMap, f32::consts::{PI, TAU}};
 mod board;
 mod fx;
 pub use fx::take_backdrop;
+mod lang;
 mod lights;
 pub mod menu;
 mod mix;
@@ -26,11 +28,11 @@ pub enum Action { Open(usize), Hide, Quit }
 const RED: Color32 = Color32::from_rgb(214, 48, 74);
 const WARN: Color32 = Color32::from_rgb(255, 160, 92);
 const GREEN: Color32 = Color32::from_rgb(61, 220, 132);
-const PALETTE: [(&str, u32); 8] = [("Orange", 0xFFA959), ("Jaune", 0xFFDD00), ("Vert", 0x00F87C), ("Bleu", 0x0077FF),
-    ("Violet", 0x7B5EFF), ("Rose", 0xFF2EE7), ("Rouge", 0xFF3062), ("Cyan", 0x01FFF7)];
+const PALETTE: [(&str, u32); 8] = [("color.orange", 0xFFA959), ("color.yellow", 0xFFDD00), ("color.green", 0x00F87C), ("color.blue", 0x0077FF),
+    ("color.purple", 0x7B5EFF), ("color.pink", 0xFF2EE7), ("color.red", 0xFF3062), ("color.cyan", 0x01FFF7)];
 const FKEYS: [egui::Key; 12] = [egui::Key::F1, egui::Key::F2, egui::Key::F3, egui::Key::F4, egui::Key::F5, egui::Key::F6,
     egui::Key::F7, egui::Key::F8, egui::Key::F9, egui::Key::F10, egui::Key::F11, egui::Key::F12];
-const PAGES: [(&str, Icon); 5] = [("Mixage", Icon::Sliders), ("Soundboard", Icon::Grid), ("RGB", Icon::Palette), ("Profils", Icon::Folder), ("Réglages", Icon::Gear)];
+const PAGES: [(&str, Icon); 5] = [("nav.mix", Icon::Sliders), ("nav.board", Icon::Grid), ("nav.rgb", Icon::Palette), ("nav.profiles", Icon::Folder), ("nav.settings", Icon::Gear)];
 /// Durée des glissements et des fondus, en secondes
 const GLIDE: f64 = 0.12;
 
@@ -136,7 +138,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Link, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Upload, Window, Game, Sliders, Ring, Keys, Dots, Trash, Note, Sparkle, Wrench, Bug, Bolt, Close }
+pub enum Icon { Link, Grid, Palette, Folder, Gear, Mic, MicOff, Plus, Stop, Speaker, Bell, Headphones, Bulb, Power, Refresh, Download, Upload, Window, Game, Sliders, Ring, Keys, Dots, Trash, Note, Sparkle, Wrench, Bug, Bolt, Close, Globe }
 
 fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color32) {
     let at = |x: f32, y: f32| pos2(c.x + x * s, c.y + y * s);
@@ -241,6 +243,11 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: egui::Pos2, s: f32, color: Color3
             for y in [-0.06, 0.12, 0.3] { p.line_segment([at(-0.44, y), at(-0.2, y)], w); p.line_segment([at(0.2, y), at(0.44, y)], w); }
         }
         Icon::Bolt => { p.add(Shape::closed_line(vec![at(0.08, -0.46), at(-0.3, 0.08), at(-0.02, 0.08), at(-0.1, 0.46), at(0.3, -0.1), at(0.02, -0.1)], w)); }
+        Icon::Globe => {
+            p.circle_stroke(c, 0.42 * s, w);
+            p.line_segment([at(-0.42, 0.0), at(0.42, 0.0)], w);
+            p.add(Shape::closed_line((0..16).map(|k| { let a = k as f32 * TAU / 16.0; at(0.2 * a.cos(), 0.42 * a.sin()) }).collect(), w));
+        }
         Icon::Ring => { p.rect_stroke(rect(-0.44, -0.3, 0.44, 0.3), 0.22 * s, w); }
         Icon::Keys => { p.rect_stroke(rect(-0.44, -0.28, -0.06, 0.28), 1.5, w); p.rect_stroke(rect(0.06, -0.28, 0.44, 0.28), 1.5, w); }
         Icon::Dots => for x in [-0.32, 0.0, 0.32] { p.circle_filled(at(x, 0.0), 0.11 * s, color); }
@@ -384,7 +391,7 @@ fn card(p: &egui::Painter, r: Rect) {
 /// Creux dans une carte : pistes, touches éteintes
 fn well() -> Color32 { lerp(th().card, th().bg, 0.55) }
 /// Ronds de couleur sur une ligne. Retourne le rang cliqué.
-fn dots(ui: &mut Ui, r: Rect, id: &str, colors: &[(&str, u32)], selected: Option<usize>, size: f32) -> Option<usize> {
+fn dots(ui: &mut Ui, r: Rect, id: &str, colors: &[(&'static str, u32)], selected: Option<usize>, size: f32) -> Option<usize> {
     let step = if colors.len() > 1 { (r.width() - size) / (colors.len() - 1) as f32 } else { 0.0 };
     let mut picked = None;
     for (i, &(name, hex)) in colors.iter().enumerate() {
@@ -396,7 +403,7 @@ fn dots(ui: &mut Ui, r: Rect, id: &str, colors: &[(&str, u32)], selected: Option
             fx::glow(ui.painter(), Rect::from_center_size(c, Vec2::splat(size)), size / 2.0, rgb(hex), 0.55, 7.0);
             ui.painter().circle_stroke(c, size / 2.0 + 2.5, Stroke::new(2.0_f32, th().text));
         }
-        if resp.on_hover_text(name).clicked() { picked = Some(i); }
+        if resp.on_hover_text(tr(name)).clicked() { picked = Some(i); }
     }
     picked
 }
@@ -428,8 +435,8 @@ fn swatches(ui: &mut Ui, at: egui::Pos2, width: f32, columns: usize, picture: f3
         fx::glow(ui.painter(), tile, 9.0, theme.accent, 0.55 * hover.max(lit), 9.0);
         preview(ui.painter(), tile, theme);
         ui.painter().add(Shape::closed_line(outline(tile.expand(1.5), 9.0), Stroke::new(1.0 + 1.5 * lit, lerp(th().line, th().text, lit.max(0.6 * hover)))));
-        label(ui.painter(), pos2(tile.center().x, at.y + (i / columns) as f32 * step + picture + 11.0), Align2::CENTER_CENTER, theme.name, 12.5, lerp(th().dim, th().text, lit.max(hover)), w + 6.0);
-        if resp.on_hover_text(format!("Thème {}", theme.name)).clicked() { s.p.theme = i as u8; }
+        label(ui.painter(), pos2(tile.center().x, at.y + (i / columns) as f32 * step + picture + 11.0), Align2::CENTER_CENTER, tr(theme.name), 12.5, lerp(th().dim, th().text, lit.max(hover)), w + 6.0);
+        if resp.on_hover_text(trf("theme.tip", &[&tr(theme.name)])).clicked() { s.p.theme = i as u8; }
     }
     theme::THEMES.len().div_ceil(columns) as f32 * step
 }
@@ -477,9 +484,19 @@ fn switch_shape(ui: &Ui, rect: Rect, id: Id, on: bool) {
     p.rect_filled(knob, r, lerp(Color32::WHITE, th().on_accent, t));
 }
 fn is_mic(name: &str) -> bool { name == engine::MICRO || name.starts_with(engine::MIC_PREFIX) }
+/// Les noms enregistrés dans le profil restent les mêmes dans toutes les langues ; seul l'affichage change
+fn source_label(name: &str) -> String {
+    if let Some(device) = name.strip_prefix(engine::MIC_PREFIX) { return trf("source.mic_prefix", &[&device]); }
+    match name {
+        n if n == engine::MASTER => tr("source.master").into(),
+        n if n == engine::MICRO => tr("source.micro").into(),
+        "Sons système" => tr("source.system").into(),
+        _ => name.into(),
+    }
+}
 /// « Micro : Microphone (TONOR TD510) » s'affiche « TONOR TD510 »
 fn short_name(name: &str) -> String {
-    let Some(device) = name.strip_prefix(engine::MIC_PREFIX) else { return name.into() };
+    let Some(device) = name.strip_prefix(engine::MIC_PREFIX) else { return source_label(name) };
     match (device.find('('), device.rfind(')')) { (Some(a), Some(b)) if b > a + 1 => device[a + 1..b].into(), _ => device.into() }
 }
 /// Piste qui porte le micro envoyé à Discord. Son volume et « Volume de ma voix » sont alors un seul
@@ -503,7 +520,7 @@ fn app_icon(ui: &mut Ui, assets: &mut Assets, rect: Rect, name: &str, path: Opti
         ui.painter().image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     } else {
         ui.painter().circle_filled(rect.center(), rect.width() / 2.0, th().accent_bg);
-        let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+        let letter: String = source_label(name).chars().take(1).flat_map(char::to_uppercase).collect();
         label(ui.painter(), rect.center(), Align2::CENTER_CENTER, &letter, rect.width() * 0.5, th().text, rect.width());
     }
 }
@@ -530,23 +547,23 @@ fn progress_border(p: &egui::Painter, r: Rect, radius: f32, fraction: f32, strok
 }
 
 /// 0 veut dire aucune touche du clavier
-fn key_name(k: u8) -> String { if k == 0 { "Aucune touche".into() } else { format!("Touche F{k}") } }
+fn key_name(k: u8) -> String { if k == 0 { tr("key.none_full").into() } else { trf("key.named", &[&k]) } }
 
 /// L'état de la mise à jour, en une phrase et le texte du bouton (vide : rien à cliquer)
 fn update_state() -> (String, &'static str, bool) {
     match update::state() {
-        update::State::Idle => ("Vérifie s'il y a une nouvelle version.".to_string(), "Rechercher", false),
-        update::State::Checking => ("Recherche en cours…".into(), "", false),
-        update::State::UpToDate => ("Tu as la dernière version.".into(), "Rechercher", false),
-        update::State::Available(v) => (format!("La version {v} est disponible."), "Installer", true),
-        update::State::Installing(v) => (format!("Installation de la version {v}…"), "", false),
-        update::State::Failed => ("Mise à jour impossible. Regarde ta connexion Internet.".into(), "Rechercher", false),
+        update::State::Idle => (tr("update.idle").to_string(), tr("update.search"), false),
+        update::State::Checking => (tr("update.checking").into(), "", false),
+        update::State::UpToDate => (tr("update.uptodate").into(), tr("update.search"), false),
+        update::State::Available(v) => (trf("update.available", &[&v]), tr("update.install"), true),
+        update::State::Installing(v) => (trf("update.installing", &[&v]), "", false),
+        update::State::Failed => (tr("update.failed").into(), tr("update.search"), false),
     }
 }
 /// Ce qui se passe en ce moment : le son joué, sinon le dernier message
 fn status(s: &Shared) -> String {
     let playing: Vec<_> = (0..4).filter(|&i| s.playing[i]).map(|i| pad_title(&s.p.pads[i], i)).collect();
-    if playing.is_empty() { s.msg.clone() } else { format!("Lecture : {}", playing.join(", ")) }
+    if playing.is_empty() { s.msg.clone() } else { trf("status.playing", &[&playing.join(", ")]) }
 }
 /// Une ligne du choix d'une piste : application ou micro
 fn choice(ui: &mut Ui, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>, i: usize, a: String) {
@@ -558,11 +575,11 @@ fn choice(ui: &mut Ui, s: &mut Shared, assets: &mut Assets, cmds: &mut Vec<Cmd>,
     app_icon(ui, assets, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(26.0)), &a, path);
     let other = (0..4).find(|&t| t != i && s.p.assign[t].contains(&a));
     let name = short_name(&a);
-    let text = match other { Some(t) => format!("{name} (piste {})", t + 1), None => name };
+    let text = match other { Some(t) => trf("pick.other", &[&name, &(t + 1)]), None => name };
     label(ui.painter(), pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, &text, 14.0, th().text, r.width() - 92.0);
     switch_shape(ui, Rect::from_min_size(pos2(r.right() - 44.0, r.center().y - 9.0), vec2(34.0, 18.0)), Id::new(("app", &a)), mine);
-    let tip = if mine { "Retirer de cette piste" } else { "Mettre sur cette piste" };
-    if resp.on_hover_text(format!("{}\n{tip}", a.strip_prefix(engine::MIC_PREFIX).unwrap_or(&a))).clicked() {
+    let tip = if mine { tr("pick.remove") } else { tr("pick.put") };
+    if resp.on_hover_text(format!("{}\n{tip}", a.strip_prefix(engine::MIC_PREFIX).map_or_else(|| source_label(&a), str::to_string))).clicked() {
         // une appli ou un micro n'appartient qu'à une piste
         for t in 0..4 { if s.p.assign[t].contains(&a) { s.p.assign[t].retain(|x| x != &a); cmds.push(Cmd::Release(t, a.clone())); } }
         if !mine { s.p.assign[i].push(a); }
@@ -576,28 +593,28 @@ fn picker(ctx: &egui::Context, s: &mut Shared, assets: &mut Assets, cmds: &mut V
     let mut close = ctx.input(|x| x.key_pressed(egui::Key::Escape));
     let screen = ctx.screen_rect();
     let at = pos2(anchor.x.min(screen.right() - 340.0).max(8.0), anchor.y);
-    egui::Window::new(format!("Piste {} : applis et micros", i + 1)).id(Id::new("picker")).collapsible(false).resizable(false).fixed_pos(at)
+    egui::Window::new(trf("pick.title", &[&(i + 1)])).id(Id::new("picker")).collapsible(false).resizable(false).fixed_pos(at)
         .frame(egui::Frame::window(&ctx.style()).fill(th().card).stroke(Stroke::new(1.0_f32, th().accent)).rounding(14.0).inner_margin(12.0)).show(ctx, |ui| {
         ui.set_width(300.0);
         let mut all = s.apps.clone();
         for a in &s.p.assign[i] { if !all.contains(a) { all.push(a.clone()); } }
         let (mics, apps): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| is_mic(a));
         egui::ScrollArea::vertical().max_height((screen.bottom() - at.y - 140.0).max(120.0)).show(ui, |ui| {
-            if apps.is_empty() { ui.label("Lance d'abord ton application."); }
+            if apps.is_empty() { ui.label(tr("pick.launch")); }
             for a in apps { choice(ui, s, assets, cmds, i, a); }
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("Micros").color(th().dim));
+            ui.label(egui::RichText::new(tr("pick.mics")).color(th().dim));
             for a in mics { choice(ui, s, assets, cmds, i, a); }
         });
         // Discord ne reçoit que le micro réglé dans Soundboard : on le dit s'il est différent
         let chosen = s.p.assign[i].iter().find_map(|a| a.strip_prefix(engine::MIC_PREFIX));
         if s.p.wired && chosen.map_or(false, |c| c != s.p.input) {
             let used = short_name(&format!("{}{}", engine::MIC_PREFIX, s.p.input));
-            ui.colored_label(WARN, format!("Discord reçoit « {used} ». Pour le couper dans Discord, choisis le sur la piste."));
+            ui.colored_label(WARN, trf("pick.discord", &[&used]));
         }
         ui.add_space(6.0);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-        if primary(ui, r, Id::new("picker-done"), None, "Terminé").on_hover_text("Fermer la liste").clicked() { close = true; }
+        if primary(ui, r, Id::new("picker-done"), None, tr("common.done")).on_hover_text(tr("pick.close")).clicked() { close = true; }
     });
     if close { assets.picker = None; }
 }
@@ -612,7 +629,7 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
     if !narrow { label(ui.painter(), pos2(r.left() + 58.0, r.center().y), Align2::LEFT_CENTER, "G3 Control", 17.0, ink, 110.0); }
 
     // Les pages, dans une barre au milieu
-    let widths: Vec<f32> = PAGES.iter().map(|(name, _)| text_width(ui, name, 14.0) + if narrow { 40.0 } else { 52.0 }).collect();
+    let widths: Vec<f32> = PAGES.iter().map(|(name, _)| text_width(ui, tr(name), 14.0) + if narrow { 40.0 } else { 52.0 }).collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0 * 2.0;
     let bar = Rect::from_center_size(r.center(), vec2(total + 8.0, 42.0));
     ui.painter().rect_filled(bar, 21.0, Color32::from_black_alpha(90));
@@ -635,26 +652,26 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
         if hover > 0.0 { ui.painter().rect_filled(places[i], 17.0, Color32::from_white_alpha((hover * 30.0) as u8)); }
         // Deux encres : blanche partout, puis celle de la pastille seulement là où la pastille se trouve.
         // Le nom reste lisible à chaque instant de son trajet.
-        content(ui, places[i], (!narrow).then_some(*icon), name, 14.0, Color32::from_gray(232));
+        content(ui, places[i], (!narrow).then_some(*icon), tr(name), 14.0, Color32::from_gray(232));
         if tab.intersects(places[i]) {
             let whole = ui.clip_rect();
             ui.set_clip_rect(tab.intersect(whole));
-            content(ui, places[i], (!narrow).then_some(*icon), name, 14.0, th().pill);
+            content(ui, places[i], (!narrow).then_some(*icon), tr(name), 14.0, th().pill);
             ui.set_clip_rect(whole);
         }
-        resp.on_hover_text(format!("Page {name}"));
+        resp.on_hover_text(trf("nav.tip", &[&tr(name)]));
     }
 
     // La connexion : un voyant fixe, pour ne rien redessiner quand rien ne change
     let dot = if s.connected { GREEN } else { WARN };
-    let text = if s.connected { "G3 connectée" } else { "G3 absente" };
+    let text = if s.connected { tr("head.connected") } else { tr("head.missing") };
     let room = if narrow { 0.0 } else { text_width(ui, text, 12.5) };
     let c = pos2(r.right() - 24.0 - room, r.center().y);
     fx::spot(ui.painter(), c, 14.0, dot, 0.45);
     ui.painter().circle_filled(c, 5.0, dot);
     if !narrow { label(ui.painter(), c + vec2(10.0, 0.0), Align2::LEFT_CENTER, text, 12.5, ink, room + 4.0); }
     ui.interact(Rect::from_min_max(c - vec2(10.0, 10.0), pos2(r.right() - 8.0, c.y + 10.0)), Id::new("g3dot"), Sense::hover())
-        .on_hover_text(if s.connected { "La MAONO G3 est connectée" } else { "Branche la MAONO G3 en USB" });
+        .on_hover_text(if s.connected { tr("head.connected_tip") } else { tr("head.missing_tip") });
 }
 
 /// Au changement de page, un trait de lumière file sous l'en-tête. Seule cette ligne est redessinée.

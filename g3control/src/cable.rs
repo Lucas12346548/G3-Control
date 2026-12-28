@@ -1,4 +1,5 @@
 //! Câble virtuel VB-CABLE (VB-Audio, donationware) : téléchargé depuis le site officiel à la demande.
+use crate::i18n::tr;
 use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::HWND;
@@ -21,15 +22,15 @@ fn succeeds(c: &mut Command) -> bool { c.status().map(|s| s.success()).unwrap_or
 pub fn install() -> Result<(), &'static str> {
     let dir = crate::sound::data_dir().join("vbcable");
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|_| "Impossible de créer le dossier de téléchargement")?;
+    std::fs::create_dir_all(&dir).map_err(|_| tr("err.cable_folder"))?;
     let zip = dir.join("vbcable.zip");
     if !succeeds(system("curl.exe").args(["-sS", "-L", "--fail", "--max-time", "180", "-o"]).arg(&zip).arg(URL)) {
-        return Err("Téléchargement impossible. Vérifie Internet ou passe par vb-cable.com");
+        return Err(tr("err.cable_download"));
     }
-    if !succeeds(system("tar.exe").arg("-xf").arg(&zip).arg("-C").arg(&dir)) { return Err("Archive VB-CABLE illisible. Passe par vb-cable.com"); }
+    if !succeeds(system("tar.exe").arg("-xf").arg(&zip).arg("-C").arg(&dir)) { return Err(tr("err.cable_zip")); }
     let setup = dir.join("VBCABLE_Setup_x64.exe");
-    if !setup.exists() { return Err("Programme VB-CABLE introuvable. Passe par vb-cable.com"); }
+    if !setup.exists() { return Err(tr("err.cable_setup")); }
     let started = unsafe { ShellExecuteW(HWND::default(), w!("runas"), &HSTRING::from(setup.as_os_str()), PCWSTR::null(), &HSTRING::from(dir.as_os_str()), SW_SHOWNORMAL) };
-    if started.0 as isize <= 32 { return Err("Installation de VB-CABLE annulée"); }
+    if started.0 as isize <= 32 { return Err(tr("err.cable_cancel")); }
     Ok(())
 }

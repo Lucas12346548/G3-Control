@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORI
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub const TITLE: &str = "G3 Control · Mixage";
+pub const TITLE: &str = "G3 Control · Mix";
 pub const MENU_TITLE: &str = "G3 Control · Menu";
 const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 

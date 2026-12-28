@@ -1,7 +1,7 @@
 ; Installateur de G3 Control (logiciel indépendant pour la table MAONO G3).
 ; Il installe l'exécutable déjà compilé, sans modifier le logiciel.
 ; Compiler : ISCC.exe MAONO_G3_Control.iss   (après : python visuels.py)
-#define Version "3.6"
+#define Version "3.7"
 #define Exe "..\g3control\target\x86_64-pc-windows-gnu\release\g3control.exe"
 #ifndef CableUrl
   #define CableUrl "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"
@@ -14,7 +14,7 @@ AppVersion={#Version}
 AppVerName=G3 Control {#Version}
 AppPublisher=G3 Control
 VersionInfoVersion={#Version}.0.0
-VersionInfoDescription=Installation de G3 Control pour MAONO G3
+VersionInfoDescription=G3 Control Setup (MAONO G3)
 DefaultDirName={code:DefaultDir}
 DirExistsWarning=no
 DisableWelcomePage=no
@@ -37,8 +37,34 @@ Compression=lzma2/max
 SolidCompression=yes
 ShowLanguageDialog=no
 
+; La langue suit celle de Windows. Le français, listé en premier, sert quand elle n'est pas prise en charge.
 [Languages]
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+
+[CustomMessages]
+fr.Title=Installation de G3 Control pour MAONO G3
+en.Title=G3 Control setup for MAONO G3
+es.Title=Instalación de G3 Control para MAONO G3
+fr.Files=Installation des fichiers…
+en.Files=Installing files…
+es.Files=Instalando archivos…
+fr.CableGet=Téléchargement du câble audio…
+en.CableGet=Downloading the audio cable…
+es.CableGet=Descargando el cable de audio…
+fr.CablePrepare=Préparation du câble audio…
+en.CablePrepare=Preparing the audio cable…
+es.CablePrepare=Preparando el cable de audio…
+fr.CableInstall=Installation du câble audio. Acceptez la demande de Windows.
+en.CableInstall=Installing the audio cable. Accept the Windows prompt.
+es.CableInstall=Instalando el cable de audio. Acepta el aviso de Windows.
+fr.CableCheck=Vérification du câble audio…
+en.CableCheck=Checking the audio cable…
+es.CableCheck=Comprobando el cable de audio…
+fr.RemoveData=Supprimer aussi vos réglages, vos profils et les sons importés ?%n%nChoisissez Non pour les retrouver à la prochaine installation.%nLe câble audio VB-CABLE reste installé.
+en.RemoveData=Also delete your settings, profiles and imported sounds?%n%nChoose No to find them again next time you install.%nThe VB-CABLE audio cable stays installed.
+es.RemoveData=¿Borrar también tus ajustes, perfiles y sonidos importados?%n%nElige No para recuperarlos en la próxima instalación.%nEl cable de audio VB-CABLE sigue instalado.
 
 [Files]
 Source: "assets\*.bmp"; Flags: dontcopy
@@ -105,10 +131,13 @@ begin
     Result := ExtractFileDir(RemoveQuotes(Old));
 end;
 
+// Les images avec du texte existent dans chaque langue ; les autres sont communes
 function Load(Name: String): TBitmap;
 var F: String;
 begin
   F := Name + '_' + IntToStr(Variant) + '.bmp';
+  if (Pos('check', Name) <> 1) and (Name <> 'bar') and (Pos('spin', Name) <> 1) then
+    F := Name + '_' + ActiveLanguage + '_' + IntToStr(Variant) + '.bmp';
   if not FileExists(ExpandConstant('{tmp}\') + F) then ExtractTemporaryFile(F);
   Result := TBitmap.Create;
   Result.LoadFromFile(ExpandConstant('{tmp}\') + F);
@@ -249,7 +278,7 @@ begin
   WizardForm.OuterNotebook.Visible := False;
   Hide(WizardForm.Bevel);
   Hide(WizardForm.BeveledLabel);
-  WizardForm.Caption := 'Installation de G3 Control pour MAONO G3';
+  WizardForm.Caption := CustomMessage('Title');
   WizardForm.ClientWidth := S(960);
   WizardForm.ClientHeight := S(512);
   WizardForm.Left := (SW - WizardForm.Width) div 2;
@@ -378,7 +407,7 @@ end;
 
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
-  Status.Caption := 'Installation des fichiers…';
+  Status.Caption := CustomMessage('Files');
   if MaxProgress > 0 then Target := (CurProgress * 600) div MaxProgress;
 end;
 
@@ -431,7 +460,7 @@ var Dir, Setup: String; Code: Integer;
 begin
   Result := CableFailed;
   Cabling := True;
-  Stage('Téléchargement du câble audio…', 600);
+  Stage(CustomMessage('CableGet'), 600);
   Download.Clear;
   Download.Add('{#CableUrl}', 'vbcable.zip', '');
   Download.Show;
@@ -442,14 +471,14 @@ begin
       Log('Téléchargement : ' + GetExceptionMessage);
       exit;
     end;
-    Stage('Préparation du câble audio…', 880);
+    Stage(CustomMessage('CablePrepare'), 880);
     Dir := ExpandConstant('{tmp}\vbcable');
     ForceDirectories(Dir);
     if not Exec(ExpandConstant('{sys}\tar.exe'), '-xf "' + ExpandConstant('{tmp}\vbcable.zip') + '" -C "' + Dir + '"', '',
       SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then exit;
     Setup := Dir + '\VBCABLE_Setup_x64.exe';
     if not FileExists(Setup) then exit;
-    Stage('Installation du câble audio. Acceptez la demande de Windows.', 940);
+    Stage(CustomMessage('CableInstall'), 940);
     if ShellExec('runas', Setup, '-i -h', Dir, SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
       Result := CableInstalled;
   finally
@@ -468,7 +497,7 @@ begin
   if not (RegQueryStringValue(HKCU, 'Software\G3Control', 'NoAutostart', V) and (V = '1')) then
     RegWriteStringValue(HKCU, RunKey, 'G3Control', '"' + App + '" --background');
   if not WizardSilent then begin
-    Stage('Vérification du câble audio…', 600);
+    Stage(CustomMessage('CableCheck'), 600);
     // Code 0 : le câble est déjà là
     if not Exec(App, '--has-cable', '', SW_HIDE, ewWaitUntilTerminated, Code) then CableState := CableFailed
     else if Code = 0 then CableState := CablePresent
@@ -502,9 +531,7 @@ begin
   Data := ExpandConstant('{userappdata}\g3control');
   DelTree(Data + '\vbcable', True, True, True);
   if UninstallSilent then exit;
-  if MsgBox('Supprimer aussi vos réglages, vos profils et les sons importés ?' + #13#10 + #13#10 +
-    'Choisissez Non pour les retrouver à la prochaine installation.' + #13#10 +
-    'Le câble audio VB-CABLE reste installé.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+  if MsgBox(CustomMessage('RemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
     DelTree(Data, True, True, True);
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\G3Control');
   end;

@@ -4,9 +4,9 @@
 Ce fichier est la seule source des notes de version. Il sert à trois endroits : la fenêtre "Quoi de neuf",
 l'historique dans Réglages, et le texte de la release GitHub.
 
-Pour une nouvelle version, ajoute en haut :
+Pour une nouvelle version, ajoute en haut, ici et dans CHANGEMENTS.en.md et CHANGEMENTS.es.md :
 
-## Version 3.7
+## Version 9.9
 ### Nouveautés
 - **Titre court** : explication claire.
 ### Améliorations
@@ -16,6 +16,16 @@ Pour une nouvelle version, ajoute en haut :
 
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
+
+## Version 3.7
+### Nouveautés
+- **Trois langues** : français, anglais et espagnol. G3 Control prend la langue de Windows, sinon le français.
+- **Partie Langue** : dans Réglages, tu vois la langue utilisée, tu la choisis ou tu reviens à celle de Windows. Le changement est immédiat.
+- **Installateur** : il s'affiche aussi dans les trois langues.
+### Interface
+- **Titre de la fenêtre** : "G3 Control · Mix", le même dans toutes les langues.
+
+La table, les faders, les commandes USB et tes réglages enregistrés ne changent pas.
 
 ## Version 3.6
 ### Nouveautés

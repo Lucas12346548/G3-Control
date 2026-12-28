@@ -1,5 +1,5 @@
 # Mémoire et processeur sur un vrai Windows, fenêtre ouverte sur chaque page puis fermée :
-# version 3.5 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
+# version 3.6 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Write-Host "résolution inchangée : $_" }
@@ -66,6 +66,8 @@ function Preparer($reglages) {
     Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $d | Out-Null
     [IO.File]::WriteAllText("$d\profile.json", $reglages)
+    # Les places des onglets de ce script sont celles du français
+    [IO.File]::WriteAllText("$d\langue.txt", 'fr')
 }
 # Une autre fenêtre passe devant : G3 reste ouvert mais n'est plus actif
 function Autre-Fenetre {
@@ -94,8 +96,6 @@ foreach ($version in 'ancien', 'nouveau') {
     if ($version -eq 'nouveau') {
         foreach ($page in @(@('Soundboard', 440), @('RGB', 540), @('Profils', 630), @('Réglages', 725), @('Mixage', 325))) {
             Clic $page[1] 28
-            $titre = [W]::Title([W]::Main($p.Id))
-            if (-not $titre.EndsWith($page[0])) { Write-Host "ATTENTION : page attendue $($page[0]), titre $titre" }
             Mesurer "$nom, page $($page[0])"
             if ($page[0] -ne 'Mixage') { Photo "$nom-$($page[1])" }
         }

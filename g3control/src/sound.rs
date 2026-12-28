@@ -1,4 +1,5 @@
 use rodio::cpal::{self, traits::{DeviceTrait, HostTrait, StreamTrait}};
+use crate::i18n::{tr, trf};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
 use crate::capture::{self, Tap};
@@ -19,9 +20,9 @@ impl Default for Profile {
 }
 
 /// Les 8 couleurs que les pads de la G3 savent afficher, dans l'ordre de MAONO Arena 3.3.2
-pub const PAD_COLORS: [(&str, [u8; 3]); 8] = [("Orange", [0xFF, 0xA9, 0x59]), ("Jaune", [0xFF, 0xDD, 0x00]),
-    ("Vert", [0x00, 0xF8, 0x7C]), ("Bleu", [0x00, 0x77, 0xFF]), ("Violet", [0x7B, 0x5E, 0xFF]),
-    ("Rose", [0xFF, 0x2E, 0xE7]), ("Rouge", [0xFF, 0x30, 0x62]), ("Blanc", [0xFF, 0xFF, 0xFF])];
+pub const PAD_COLORS: [(&str, [u8; 3]); 8] = [("color.orange", [0xFF, 0xA9, 0x59]), ("color.yellow", [0xFF, 0xDD, 0x00]),
+    ("color.green", [0x00, 0xF8, 0x7C]), ("color.blue", [0x00, 0x77, 0xFF]), ("color.purple", [0x7B, 0x5E, 0xFF]),
+    ("color.pink", [0xFF, 0x2E, 0xE7]), ("color.red", [0xFF, 0x30, 0x62]), ("color.white", [0xFF, 0xFF, 0xFF])];
 /// Couleur d'un pad jamais réglé : rien n'est envoyé à la table
 pub const PAD_UNSET: [u8; 3] = [60, 60, 70];
 
@@ -65,7 +66,7 @@ pub fn bundle(pr: &Profile, dir: &Path, relative: bool) -> Result<Profile, Strin
     let mut out = pr.clone();
     for (i, pad) in out.pads.iter_mut().enumerate() {
         if let Some(src) = pad.file.clone() {
-            let mut name = src.file_name().ok_or("nom de fichier invalide")?.to_string_lossy().into_owned();
+            let mut name = src.file_name().ok_or(tr("err.file_name"))?.to_string_lossy().into_owned();
             let prefix = format!("pad{}_", i + 1);
             if !name.starts_with(&prefix) { name = prefix + &name; }
             let dst = dir.join(&name);
@@ -85,7 +86,7 @@ pub fn export_file(pr: &Profile, file: &Path) -> Result<String, String> {
     let mut missing = Vec::new();
     for (i, pad) in out.pads.iter_mut().enumerate() {
         let Some(src) = pad.file.clone() else { continue };
-        let mut name = src.file_name().ok_or("nom de fichier invalide")?.to_string_lossy().into_owned();
+        let mut name = src.file_name().ok_or(tr("err.file_name"))?.to_string_lossy().into_owned();
         let prefix = format!("pad{}_", i + 1);
         if !name.starts_with(&prefix) { name = prefix + &name; }
         match fs::read(&src) {
@@ -103,14 +104,14 @@ pub fn export_file(pr: &Profile, file: &Path) -> Result<String, String> {
     }
     let tmp = file.with_extension("tmp");
     fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, file)).map_err(|e| e.to_string())?;
-    Ok(if missing.is_empty() { "Profil exporté".into() } else { format!("Profil exporté sans le son du pad {} : fichier introuvable", missing.join(", ")) })
+    Ok(if missing.is_empty() { tr("err.exported").into() } else { trf("err.exported_missing", &[&missing.join(", ")]) })
 }
 /// Lit un fichier exporté et range ses sons dans `dir`
 pub fn import_file(file: &Path, dir: &Path) -> Result<Profile, String> {
     let data = fs::read(file).map_err(|e| e.to_string())?;
-    let mut rest = data.strip_prefix(MAGIC).ok_or("Ce fichier n'est pas un profil G3")?;
+    let mut rest = data.strip_prefix(MAGIC).ok_or(tr("err.not_profile"))?;
     let mut block = || -> Result<&[u8], String> {
-        let cut = "Fichier de profil incomplet";
+        let cut = tr("err.profile_cut");
         let size = u64::from_le_bytes(rest.get(..8).ok_or(cut)?.try_into().map_err(|_| cut)?);
         let size = usize::try_from(size).map_err(|_| cut)?;
         let content = rest.get(8..).and_then(|r| r.get(..size)).ok_or(cut)?;
@@ -199,7 +200,7 @@ pub fn is_cable_out(n: &str) -> bool { n.starts_with("CABLE Output") || n.contai
 pub fn is_cable(n: &str) -> bool { n.starts_with("CABLE") || n.contains("VB-Audio Virtual Cable") }
 /// Message clair pour le refus de Windows (confidentialité du micro)
 fn explain(e: String) -> String {
-    if e.contains("0x80070005") { "Windows bloque l'accès au son. Paramètres, Confidentialité, Microphone : autorise les applications de bureau".into() } else { e }
+    if e.contains("0x80070005") { tr("err.sound_blocked").into() } else { e }
 }
 pub fn is_virtual(n: &str) -> bool {
     let n = n.to_lowercase();
@@ -230,7 +231,7 @@ impl Audio {
     /// Sans mélange de la voix, rien n'est ouvert avant la lecture d'un pad.
     pub fn open(p: &Profile) -> (Self, String) {
         if !p.mic_on {
-            let msg = if p.output.is_empty() { "Choisis une sortie".into() } else { String::new() };
+            let msg = if p.output.is_empty() { tr("err.choose_output").into() } else { String::new() };
             return (Audio::default(), msg);
         }
         Self::streams(p)
@@ -248,13 +249,13 @@ impl Audio {
     pub fn broken(&self) -> bool { self.failed.load(Ordering::Relaxed) }
     fn streams(p: &Profile) -> (Self, String) {
         let mut a = Audio::default();
-        let Some(dev) = device(&p.output, false) else { return (a, "Choisis une sortie".into()) };
+        let Some(dev) = device(&p.output, false) else { return (a, tr("err.choose_output").into()) };
         match OutputStream::try_from_device(&dev) {
             Ok(o) => a.out = Some(o),
             Err(e) => return (a, explain(e.to_string())),
         }
         let msg = if !p.mic_on { String::new() }
-            else if is_virtual(&p.input) { "Choisis ton vrai micro, pas le câble (boucle audio)".into() }
+            else if is_virtual(&p.input) { tr("err.loop").into() }
             else { a.start_mic(p).err().map(explain).unwrap_or_default() };
         if p.mic_on { crate::engine::journal(format!("mélange de la voix : {} vers {} : {}", p.input, p.output, if a.mic.is_some() { "ouvert" } else { &msg })); }
         // Un câble baissé dans Windows rendrait la voix faible quel que soit le réglage de G3
@@ -262,7 +263,7 @@ impl Audio {
         (a, msg)
     }
     fn start_mic(&mut self, p: &Profile) -> Result<(), String> {
-        let dev = device(&p.input, true).ok_or("Micro introuvable")?;
+        let dev = device(&p.input, true).ok_or(tr("err.no_mic"))?;
         let cfg = dev.default_input_config().map_err(|e| e.to_string())?.config();
         let buf = Arc::new(Mutex::new(VecDeque::with_capacity(8192)));
         let writer = buf.clone();
@@ -276,7 +277,7 @@ impl Audio {
             }
         }, move |e| { eprintln!("micro : {e}"); failed.store(true, Ordering::Relaxed); }, None).map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        let (_, handle) = self.out.as_ref().ok_or("Sortie fermée")?;
+        let (_, handle) = self.out.as_ref().ok_or(tr("err.output_closed"))?;
         let sink = Sink::try_new(handle).map_err(|e| e.to_string())?;
         self.voice.gain.store(p.mic_volume.to_bits(), Ordering::Relaxed);
         sink.append(Mic { buf, local: VecDeque::new(), channels: cfg.channels, rate: cfg.sample_rate.0, voice: self.voice.clone() });
@@ -291,7 +292,7 @@ impl Audio {
         for pid in broken {
             self.taps.remove(&pid);
             self.refused.insert(pid, Instant::now());
-            message = Some("Windows refuse de donner le son de cette appli (Windows 10 version 2004 au minimum)".to_string());
+            message = Some(tr("err.app_refused").to_string());
         }
         self.refused.retain(|_, t| t.elapsed() < Duration::from_secs(30));
         let new: Vec<u32> = wanted.iter().copied().filter(|pid| !self.taps.contains_key(pid) && !self.refused.contains_key(pid)).collect();
@@ -313,7 +314,7 @@ impl Audio {
     pub fn play(&mut self, i: usize, p: &Profile) -> Result<(), String> {
         if self.out.is_none() { let (a, msg) = Self::streams(p); *self = a; if self.out.is_none() { return Err(msg); } }
         let pad = &p.pads[i];
-        let path = pad.file.as_ref().ok_or("Aucun son sur ce pad")?;
+        let path = pad.file.as_ref().ok_or(tr("err.no_sound"))?;
         let volume = if p.board_mute { 0.0 } else { pad.volume * p.board_volume };
         let make = |handle: &OutputStreamHandle| -> Result<Sink, String> {
             let file = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -323,7 +324,7 @@ impl Audio {
             sink.append(source);
             Ok(sink)
         };
-        let (_, out) = self.out.as_ref().ok_or("Choisis la destination dans Soundboard")?;
+        let (_, out) = self.out.as_ref().ok_or(tr("err.choose_in_board"))?;
         self.sinks[i] = Some(make(out)?);
         if self.mon.is_none() && p.monitor_on && p.monitor_dev != p.output {
             self.mon = device(&p.monitor_dev, false).and_then(|d| OutputStream::try_from_device(&d).ok());

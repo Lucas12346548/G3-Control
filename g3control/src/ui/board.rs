@@ -64,7 +64,7 @@ fn volume(ui: &mut Ui, icon: Option<Icon>, text: &str, value: &mut f32, max: f32
         v.widgets.inactive.bg_stroke = Stroke::NONE;
         let at = Rect::from_min_max(pos2(head.right() - 60.0, head.top()), head.max);
         ui.put(at, egui::DragValue::new(value).clamp_range(0.0..=max).speed(max / 250.0)
-            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+            .custom_formatter(|v, _| trf("unit.percent", &[&format!("{:.0}", v * 100.0)]))
             .custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)));
     });
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click_and_drag());
@@ -94,11 +94,11 @@ fn wide(ui: &mut Ui, width: f32, text: &str, id: &str, main: bool, icon: Option<
 }
 
 /// Choix d'un périphérique : son nom au-dessus de la liste
-fn device(ui: &mut Ui, name: &str, value: &mut String, list: &[String], tip: &str) -> bool {
+fn device(ui: &mut Ui, name: &str, id: &str, value: &mut String, list: &[String], tip: &str) -> bool {
     let mut changed = false;
     small(ui, name);
     let width = ui.available_width() - 4.0;
-    egui::ComboBox::from_id_source(name).width(width).wrap(true).selected_text(value.as_str()).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_source(id).width(width).wrap(true).selected_text(value.as_str()).show_ui(ui, |ui| {
         for n in list { changed |= ui.selectable_value(value, n.clone(), n).changed(); }
     }).response.on_hover_text(tip);
     changed
@@ -108,19 +108,19 @@ fn device(ui: &mut Ui, name: &str, value: &mut String, list: &[String], tip: &st
 fn discord_state(s: &Shared, view: &View) -> (Color32, &'static str) {
     let p = &s.p;
     if !view.outputs.iter().any(|n| is_virtual(n)) {
-        (WARN, "Aucun câble virtuel détecté. Discord ne peut pas recevoir les sons.")
+        (WARN, tr("discord.no_cable"))
     } else if !is_virtual(&p.output) {
-        (WARN, "Cette destination n'est pas un câble virtuel. Discord ne recevra rien.")
+        (WARN, tr("discord.not_cable"))
     } else if s.discord == Some(false) {
-        (WARN, "Discord écoute ton micro directement : le volume de G3 ne sert à rien. Dans Discord, choisis CABLE Output.")
+        (WARN, tr("discord.direct"))
     } else if s.discord == Some(true) {
-        (GREEN, "Discord écoute bien G3. Coupe le gain automatique et la suppression du bruit dans Discord.")
+        (GREEN, tr("discord.ok"))
     } else if p.wired {
-        (GREEN, "Tout est prêt. Dans Discord, laisse le micro sur Par défaut et coupe le gain automatique.")
+        (GREEN, tr("discord.ready"))
     } else if p.discord_auto && !view.auto {
-        (WARN, "Active Démarrer avec Windows dans Réglages pour le réglage automatique.")
+        (WARN, tr("discord.autostart"))
     } else {
-        (th().accent, "Dans Discord, choisis CABLE Output comme périphérique d'entrée.")
+        (th().accent, tr("discord.choose"))
     }
 }
 
@@ -133,21 +133,21 @@ fn editor(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
         let [a, b, c] = s.p.pads[i].color;
         fx::glow(ui.painter(), r.shrink(2.0), 9.0, Color32::from_rgb(a, b, c), 0.6, 7.0);
         ui.painter().circle_filled(r.center(), 9.0, Color32::from_rgb(a, b, c));
-        title(ui, &format!("Pad {}", i + 1));
+        title(ui, &trf("pad.name", &[&(i + 1)]));
     });
-    field(ui, "Nom");
+    field(ui, tr("board.name"));
     let name = egui::TextEdit::singleline(&mut s.p.pads[i].name).id(Id::new(("name", i))).desired_width(w - 24.0).margin(egui::Margin::symmetric(12.0, 10.0));
-    ui.add(name).on_hover_text("Nom affiché sur le pad");
+    ui.add(name).on_hover_text(tr("board.name_tip"));
     ui.add_space(6.0);
-    if volume(ui, None, "Volume de ce son", &mut s.p.pads[i].volume, 1.0) { cmds.push(Cmd::Volumes); }
-    field(ui, "Touche du clavier");
+    if volume(ui, None, tr("board.pad_volume"), &mut s.p.pads[i].volume, 1.0) { cmds.push(Cmd::Volumes); }
+    field(ui, tr("board.key"));
     let keys = egui::ComboBox::from_id_source(("key", i)).width(w - 4.0).selected_text(key_name(s.p.keys[i])).show_ui(ui, |ui| {
-        ui.selectable_value(&mut s.p.keys[i], 0, "Aucune");
+        ui.selectable_value(&mut s.p.keys[i], 0, tr("key.none"));
         for k in 1..=12u8 { ui.selectable_value(&mut s.p.keys[i], k, format!("F{k}")); }
     });
     // Bulle d'aide seulement menu fermé, sinon elle cache "Aucune"
-    if keys.inner.is_none() { keys.response.on_hover_text("Touche du clavier, quand la fenêtre est active"); }
-    field(ui, "Couleur, à l'écran et sur la table");
+    if keys.inner.is_none() { keys.response.on_hover_text(tr("board.key_tip")); }
+    field(ui, tr("board.color"));
     let (r, _) = ui.allocate_exact_size(vec2(w, 38.0), Sense::hover());
     let colors: Vec<(&str, u32)> = PAD_COLORS.iter().map(|&(n, c)| (n, (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32)).collect();
     let chosen = PAD_COLORS.iter().position(|c| c.1 == s.p.pads[i].color);
@@ -159,14 +159,14 @@ fn editor(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let half = (w - 10.0) / 2.0;
-        if wide(ui, half, "Choisir un fichier", "import", true, Some(Icon::Folder)).on_hover_text("Choisir un fichier WAV, MP3, OGG ou FLAC").clicked() { view.dialog = Some(Dialog::Sound(i)); }
-        if wide(ui, half, "Retirer le son", "remove", false, Some(Icon::Trash)).on_hover_text("Retirer le son de ce pad").clicked() { if s.playing[i] { cmds.push(Cmd::Play(i)); } s.p.pads[i].file = None; }
+        if wide(ui, half, tr("board.choose"), "import", true, Some(Icon::Folder)).on_hover_text(tr("board.choose_tip")).clicked() { view.dialog = Some(Dialog::Sound(i)); }
+        if wide(ui, half, tr("board.remove"), "remove", false, Some(Icon::Trash)).on_hover_text(tr("board.remove_tip")).clicked() { if s.playing[i] { cmds.push(Cmd::Play(i)); } s.p.pads[i].file = None; }
     });
-    let file = s.p.pads[i].file.as_ref().and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).unwrap_or("Aucun fichier".into());
+    let file = s.p.pads[i].file.as_ref().and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).unwrap_or(tr("board.no_file").into());
     let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
     note(ui, r.left_center(), Align2::LEFT_CENTER, &file, w);
     resp.on_hover_text(file);
-    small(ui, "WAV, MP3, OGG ou FLAC");
+    small(ui, tr("board.formats"));
 }
 
 fn discord(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
@@ -181,24 +181,24 @@ fn discord(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
         // Le câble n'est pas un micro : il ne figure pas dans la liste
         let mics: Vec<String> = view.inputs.iter().filter(|n| !is_virtual(n)).cloned().collect();
         // Choisir un micro suffit : la voix est alors mélangée aux sons
-        let picked = device(ui, "Mon micro", &mut p.input, &mics, "Ta voix part vers Discord avec les sons");
+        let picked = device(ui, tr("board.my_mic"), "mic", &mut p.input, &mics, tr("board.my_mic_tip"));
         if picked { p.mic_on = true; }
         re |= picked;
         let phones: Vec<String> = view.outputs.iter().filter(|n| !is_virtual(n)).cloned().collect();
-        re |= device(ui, "Mon casque (retour)", &mut p.monitor_dev, &phones, "Sortie où tu entends les sons");
-        re |= device(ui, "Vers Discord (câble virtuel)", &mut p.output, &view.outputs, "Sortie qui reçoit les sons pour Discord");
+        re |= device(ui, tr("board.phones"), "phones", &mut p.monitor_dev, &phones, tr("board.phones_tip"));
+        re |= device(ui, tr("board.to_discord"), "output", &mut p.output, &view.outputs, tr("board.to_discord_tip"));
     }
     let cable = view.outputs.iter().any(|n| is_virtual(n));
     ui.add_space(2.0);
     ui.horizontal(|ui| {
         let width = if cable { w } else { (w - 8.0) * 0.4 };
-        if wide(ui, width, "Actualiser", "refresh", false, Some(Icon::Refresh)).on_hover_text("Chercher à nouveau les sorties et les micros").clicked() {
+        if wide(ui, width, tr("board.refresh"), "refresh", false, Some(Icon::Refresh)).on_hover_text(tr("board.refresh_tip")).clicked() {
             view.outputs = names(false); view.inputs = names(true); use_cable(&mut s.p, &view.outputs); re = true;
         }
-        if !cable && wide(ui, w - width - 8.0, "Installer le câble", "cable", true, None).on_hover_text("Télécharge VB-CABLE sur le site officiel et lance son installation").clicked() { view.dialog = Some(Dialog::Cable); }
+        if !cable && wide(ui, w - width - 8.0, tr("board.cable"), "cable", true, None).on_hover_text(tr("board.cable_tip")).clicked() { view.dialog = Some(Dialog::Cable); }
     });
-    if !cable { small(ui, "Après l'installation, redémarre le PC. Si tu n'entends plus rien, remets ton casque dans les réglages de son de Windows."); }
-    re |= toggle(ui, Icon::Mic, &mut s.p.mic_on, "Envoyer ma voix avec les sons", "Envoie ta voix avec les sons");
+    if !cable { small(ui, tr("board.cable_after")); }
+    re |= toggle(ui, Icon::Mic, &mut s.p.mic_on, tr("board.voice_on"), tr("board.voice_tip"));
     // Jusqu'à dix fois la voix : au-delà de 100 % elle peut saturer.
     // Même nombre que sur la piste du micro : le niveau de son fader compte dedans.
     let track = voice_track(s);
@@ -214,8 +214,8 @@ fn discord(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
     let (r, resp) = ui.allocate_exact_size(vec2(w, 8.0), Sense::hover());
     ui.painter().rect_filled(r, 4.0, well());
     if s.voice > 0.0 { ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * s.voice.min(1.0), r.height())), 4.0, if s.voice > 0.9 { WARN } else { GREEN }); }
-    resp.on_hover_text("Ce que Discord reçoit de ta voix en ce moment");
-    re |= toggle(ui, Icon::Refresh, &mut s.p.discord_auto, "Micro Discord automatique", "Met le câble en micro par défaut de Windows tant que G3 Control tourne");
+    resp.on_hover_text(tr("board.gets"));
+    re |= toggle(ui, Icon::Refresh, &mut s.p.discord_auto, tr("board.auto_mic"), tr("board.auto_mic_tip"));
     // L'état, dans un encadré à sa couleur
     let (color, text) = discord_state(s, view);
     egui::Frame::none().fill(lerp(th().card, color, 0.1)).stroke(Stroke::new(1.0_f32, lerp(th().card, color, 0.4))).rounding(12.0).inner_margin(10.0).show(ui, |ui| {
@@ -225,7 +225,7 @@ fn discord(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
             ui.painter().circle_filled(r.center(), 4.5, color);
             ui.add(egui::Label::new(egui::RichText::new(text).size(12.5)).wrap(true));
         });
-        ui.hyperlink_to(egui::RichText::new("VB-CABLE, de VB-Audio, donationware : vb-cable.com").size(11.5), "https://vb-cable.com").on_hover_text("Ouvre le site de VB-CABLE");
+        ui.hyperlink_to(egui::RichText::new(tr("board.vbcable")).size(11.5), "https://vb-cable.com").on_hover_text(tr("board.vbcable_tip"));
     });
     if re { cmds.push(Cmd::Reopen); }
 }
@@ -239,21 +239,21 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
     let cell = (left - 28.0 - 12.0) / 2.0;
     let tall = cell.min(((body.height() - 336.0) / 2.0).max(64.0));
     let pads = Rect::from_min_size(body.min, vec2(left, HEAD + 2.0 * tall + 12.0 + 48.0));
-    panel(ui, pads, Icon::Grid, "Pads");
+    panel(ui, pads, Icon::Grid, tr("board.pads"));
     for i in 0..4 {
         let at = pads.min + vec2(14.0, HEAD + 14.0) + vec2((i % 2) as f32 * (cell + 12.0), (i / 2) as f32 * (tall + 12.0));
         mix::pad(ui, Rect::from_min_size(at, vec2(cell, tall)), i, s, view, cmds, motion);
     }
-    note(ui, pos2(pads.center().x, pads.bottom() - 15.0), Align2::CENTER_CENTER, if left >= 270.0 { "Un clic joue le son. Un second clic l'arrête." } else { "Un clic joue, un autre arrête." }, left - 16.0);
+    note(ui, pos2(pads.center().x, pads.bottom() - 15.0), Align2::CENTER_CENTER, if left >= 270.0 { tr("board.click_long") } else { tr("board.click_short") }, left - 16.0);
     let under = Rect::from_min_max(pos2(body.left(), pads.bottom() + GAP), pos2(pads.right(), body.bottom()));
     {
         card(ui.painter(), under);
         column(ui, under, "board-volume", |ui| {
             let w = ui.available_width();
-            if volume(ui, Some(Icon::Speaker), "Volume des sons", &mut s.p.board_volume, 1.5) { cmds.push(Cmd::Volumes); }
-            if toggle(ui, Icon::Headphones, &mut s.p.monitor_on, "Entendre les sons", "Joue aussi les sons dans ton casque") { cmds.push(Cmd::Reopen); }
-            if toggle(ui, Icon::MicOff, &mut s.p.board_mute, "Couper les sons", "Coupe le son de tous les pads") { cmds.push(Cmd::Volumes); }
-            if wide(ui, w, "Arrêter les sons", "stop", false, Some(Icon::Stop)).clicked() { cmds.push(Cmd::Stop); }
+            if volume(ui, Some(Icon::Speaker), tr("board.volume"), &mut s.p.board_volume, 1.5) { cmds.push(Cmd::Volumes); }
+            if toggle(ui, Icon::Headphones, &mut s.p.monitor_on, tr("board.hear"), tr("board.hear_tip")) { cmds.push(Cmd::Reopen); }
+            if toggle(ui, Icon::MicOff, &mut s.p.board_mute, tr("board.mute"), tr("board.mute_tip")) { cmds.push(Cmd::Volumes); }
+            if wide(ui, w, tr("mix.stop"), "stop", false, Some(Icon::Stop)).clicked() { cmds.push(Cmd::Stop); }
             let text = status(s);
             if !text.is_empty() { small(ui, &text); }
         });
@@ -261,14 +261,14 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
 
     let middle = Rect::from_min_max(pos2(pads.right() + GAP, body.top()), pos2(body.right() - right - GAP, body.bottom()));
     {
-        panel(ui, middle, Icon::Sliders, "Réglages du pad");
+        panel(ui, middle, Icon::Sliders, tr("board.editor"));
         column(ui, Rect::from_min_max(middle.min + vec2(0.0, HEAD), middle.max), "board-pad", |ui| {
             editor(ui, s, view, cmds);
         });
     };
     let third = Rect::from_min_max(pos2(body.right() - right, body.top()), body.max);
     {
-        panel(ui, third, Icon::Mic, "Mon micro et Discord");
+        panel(ui, third, Icon::Mic, tr("board.discord_title"));
         column(ui, Rect::from_min_max(third.min + vec2(0.0, HEAD), third.max), "board-discord", |ui| discord(ui, s, view, cmds));
     };
 }

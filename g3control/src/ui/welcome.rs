@@ -2,21 +2,15 @@
 //! Les dessins bougent seulement tant qu'elle est ouverte.
 use super::*;
 
-const STEPS: [(&str, &str); 6] = [
-    ("Bienvenue dans G3 Control", "Il pilote ta table MAONO G3 et reste discret près de l'horloge."),
-    ("Tes quatre pistes", "Une piste par fader de la table."),
-    ("Ton soundboard", "Des sons que tes amis entendent sur Discord."),
-    ("Les lumières de la table", "Tu choisis l'effet et les couleurs."),
-    ("Près de l'horloge", "Un clic droit sur l'icône ouvre le menu rapide."),
-    ("C'est prêt", "Tu peux revoir cette présentation dans Réglages."),
-];
+const STEPS: [(&str, &str); 6] = [("welcome.t0", "welcome.s0"), ("welcome.t1", "welcome.s1"), ("welcome.t2", "welcome.s2"),
+    ("welcome.t3", "welcome.s3"), ("welcome.t4", "welcome.s4"), ("welcome.t5", "welcome.s5")];
 const POINTS: [&[&str]; 6] = [
     &[],
-    &["Choisis les applis de chaque piste, puis règle leur volume.", "Mute coupe le son de la piste, à l'écran et sur la table.", "Vers micro envoie le son de la piste dans ton micro."],
-    &["Importe un son sur un pad et lance le depuis la table, un clic ou F1 à F12.", "Un deuxième appui l'arrête.", "Sur Discord, il faut le câble virtuel. La page Soundboard te dit quoi faire."],
-    &["Anneau éteint, réactif au son, fixe ou en respiration.", "Couleurs des mix, des boutons et des quatre pads.", "Un voyant rouge peut signaler les pistes coupées."],
-    &["Sons, lumières et mute sans ouvrir la fenêtre.", "Mode jeu : un jeu en plein écran ferme la fenêtre de G3.", "Fenêtre fermée, G3 rend sa mémoire à Windows."],
-    &["La page Profils sauvegarde tes réglages sur une clé USB.", "Les nouvelles versions s'installent depuis le logiciel."],
+    &["welcome.p1a", "welcome.p1b", "welcome.p1c"],
+    &["welcome.p2a", "welcome.p2b", "welcome.p2c"],
+    &["welcome.p3a", "welcome.p3b", "welcome.p3c"],
+    &["welcome.p4a", "welcome.p4b", "welcome.p4c"],
+    &["welcome.p5a", "welcome.p5b"],
 ];
 
 fn finish(s: &mut Shared, view: &mut View) {
@@ -25,8 +19,8 @@ fn finish(s: &mut Shared, view: &mut View) {
 }
 
 fn themes(ui: &mut Ui, r: Rect, s: &mut Shared) {
-    label(ui.painter(), r.left_top(), Align2::LEFT_TOP, "Choisis ton thème", 14.0, th().text, r.width());
-    label(ui.painter(), r.right_top(), Align2::RIGHT_TOP, "Tu peux le changer plus tard dans Réglages.", 13.0, th().dim, r.width() * 0.6);
+    label(ui.painter(), r.left_top(), Align2::LEFT_TOP, tr("welcome.theme"), 14.0, th().text, r.width());
+    label(ui.painter(), r.right_top(), Align2::RIGHT_TOP, tr("welcome.later"), 13.0, th().dim, r.width() * 0.6);
     let columns = 6;
     let rows = theme::THEMES.len().div_ceil(columns) as f32;
     let picture = (r.height() - 26.0) / rows - 26.0;
@@ -66,7 +60,7 @@ fn scene(p: &egui::Painter, r: Rect, step: usize, time: f32) {
                 let color = Color32::from_rgb(a, b, c);
                 let pad = Rect::from_min_size(pos2(left + i as f32 * (side + 12.0), r.center().y - side / 2.0), Vec2::splat(side));
                 p.rect(pad, 13.0, lerp(t.card, color, 0.3), Stroke::new(1.5_f32, color));
-                label(p, pad.center(), Align2::CENTER_CENTER, ["Bravo", "Alarme", "Rire", "Tada"][i], 15.0, t.text, side - 10.0);
+                label(p, pad.center(), Align2::CENTER_CENTER, tr(["welcome.bravo", "welcome.alarm", "welcome.laugh", "welcome.tada"][i]), 15.0, t.text, side - 10.0);
                 if i == playing && time > 0.0 { progress_border(p, pad.expand(1.0), 13.0, (time / 1.4).fract(), Stroke::new(3.5_f32, t.accent)); }
             }
         }
@@ -91,7 +85,7 @@ fn scene(p: &egui::Painter, r: Rect, step: usize, time: f32) {
                 p.rect_filled(q, 7.0, lerp(t.card, Color32::from_rgb(a, b, c), 0.45));
             }
             let lit = (time / 0.8) as usize % 3;
-            for (i, (icon, text)) in [(Icon::Bulb, "Lumières"), (Icon::Game, "Mode jeu"), (Icon::Window, "Ouvrir G3 Control")].into_iter().enumerate() {
+            for (i, (icon, text)) in [(Icon::Bulb, tr("menu.lights")), (Icon::Game, tr("set.game")), (Icon::Window, tr("menu.open"))].into_iter().enumerate() {
                 let line = Rect::from_min_size(pos2(menu.left() + 6.0, menu.top() + 48.0 + i as f32 * 27.0), vec2(menu.width() - 12.0, 25.0));
                 if line.bottom() > menu.bottom() { break; }
                 if i == lit { p.rect_filled(line, 7.0, t.btn); }
@@ -124,8 +118,8 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         fx::spot(ui.painter(), inner.min + vec2(26.0, 26.0), 48.0, th().accent, 0.4);
         assets.draw_logo(ui.painter(), Rect::from_min_size(inner.min, Vec2::splat(52.0)));
         let x = inner.left() + 68.0;
-        label(ui.painter(), pos2(x, inner.top() + 2.0), Align2::LEFT_TOP, STEPS[step].0, 24.0, th().text, inner.right() - x);
-        label(ui.painter(), pos2(x, inner.top() + 33.0), Align2::LEFT_TOP, STEPS[step].1, 14.0, th().dim, inner.right() - x);
+        label(ui.painter(), pos2(x, inner.top() + 2.0), Align2::LEFT_TOP, tr(STEPS[step].0), 24.0, th().text, inner.right() - x);
+        label(ui.painter(), pos2(x, inner.top() + 33.0), Align2::LEFT_TOP, tr(STEPS[step].1), 14.0, th().dim, inner.right() - x);
         let footer = inner.bottom() - 34.0;
         if step == 0 {
             themes(ui, Rect::from_min_max(pos2(inner.left(), inner.top() + 88.0), pos2(inner.right(), footer - 6.0)), s);
@@ -135,22 +129,22 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
             for (i, point) in POINTS[step].iter().enumerate() {
                 let y = picture.bottom() + 28.0 + i as f32 * 26.0;
                 ui.painter().circle_filled(pos2(inner.left() + 6.0, y), 3.5, th().accent);
-                label(ui.painter(), pos2(inner.left() + 20.0, y), Align2::LEFT_CENTER, point, 14.0, th().text, inner.width() - 20.0);
+                label(ui.painter(), pos2(inner.left() + 20.0, y), Align2::LEFT_CENTER, tr(point), 14.0, th().text, inner.width() - 20.0);
             }
         }
 
         let last = step == STEPS.len() - 1;
         let next = Rect::from_min_size(pos2(inner.right() - 130.0, footer), vec2(130.0, 34.0));
-        if primary(ui, next, Id::new("w-next"), None, if last { "Commencer" } else { "Suivant" }).clicked() {
+        if primary(ui, next, Id::new("w-next"), None, if last { tr("common.start") } else { tr("common.next") }).clicked() {
             if last { finish(s, view) } else { view.step = step + 1; }
         }
         if step > 0 {
             let back = next.translate(vec2(-108.0, 0.0)).with_max_x(next.left() - 8.0);
-            if button(ui, back, Id::new("w-back"), th().btn, None, "Retour", th().text).clicked() { view.step = step - 1; }
+            if button(ui, back, Id::new("w-back"), th().btn, None, tr("common.back"), th().text).clicked() { view.step = step - 1; }
         }
         if !last {
             let skip = Rect::from_min_size(pos2(inner.left(), footer), vec2(90.0, 34.0));
-            if button(ui, skip, Id::new("w-skip"), th().btn, None, "Passer", th().dim).clicked() { finish(s, view); }
+            if button(ui, skip, Id::new("w-skip"), th().btn, None, tr("common.skip"), th().dim).clicked() { finish(s, view); }
         }
         // Le point de l'étape en cours s'allonge
         let mut x = inner.center().x - 62.0;

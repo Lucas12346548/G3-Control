@@ -2,7 +2,7 @@
 use super::*;
 use super::table::{Light, Look, Table};
 
-const TABS: [(&str, Icon); 5] = [("Anneau", Icon::Ring), ("Pads", Icon::Grid), ("Mute", Icon::Speaker), ("Mix", Icon::Dots), ("Touches", Icon::Keys)];
+const TABS: [(&str, Icon); 5] = [("rgb.ring", Icon::Ring), ("rgb.pads", Icon::Grid), ("rgb.mute", Icon::Speaker), ("rgb.mix", Icon::Dots), ("rgb.keys", Icon::Keys)];
 /// Couleurs que la table accepte pour l'anneau, les boutons coupés et les boutons actifs
 const RING: [u8; 4] = [0, 2, 4, 6];
 const OFF: [u8; 4] = [0, 1, 5, 6];
@@ -11,7 +11,7 @@ const ON: [u8; 4] = [2, 4, 3, 7];
 const TAB_OF: [usize; 14] = [0, 3, 3, 3, 2, 2, 2, 2, 4, 4, 1, 1, 1, 1];
 const FIRST: [usize; 5] = [0, 10, 4, 1, 8];
 
-fn color(i: u8, white7: bool) -> (&'static str, u32) { if white7 && i == 7 { ("Blanc", 0xFFFFFF) } else { PALETTE[i.min(7) as usize] } }
+fn color(i: u8, white7: bool) -> (&'static str, u32) { if white7 && i == 7 { ("color.white", 0xFFFFFF) } else { PALETTE[i.min(7) as usize] } }
 fn bytes(hex: u32) -> [u8; 3] { [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8] }
 
 /// Ce que la table doit montrer avec les réglages actuels
@@ -48,7 +48,7 @@ fn preview(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &mut Asset
         t.update(ui.ctx(), look(s, view));
         if let Some(tex) = &t.tex { painter.image(tex.id(), image, uv, Color32::WHITE); }
     } else {
-        note(ui, r.center(), Align2::CENTER_CENTER, "Image de la table indisponible", r.width());
+        note(ui, r.center(), Align2::CENTER_CENTER, tr("rgb.no_image"), r.width());
     }
 
     // Zone survolée ou choisie
@@ -81,7 +81,7 @@ fn preview(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &mut Asset
     // Vue 3D ou vue du dessus
     let switch = Rect::from_min_size(r.min + vec2(10.0, 10.0), vec2(214.0, 34.0));
     ui.painter().rect_filled(switch, 10.0, Color32::from_black_alpha(160));
-    for (i, (text, w)) in [("Vue 3D", 88.0), ("Vue du dessus", 120.0)].into_iter().enumerate() {
+    for (i, (text, w)) in [(tr("rgb.view3d"), 88.0), (tr("rgb.top"), 120.0)].into_iter().enumerate() {
         let part = Rect::from_min_size(switch.min + vec2(3.0 + i as f32 * 88.0, 3.0), vec2(w, 28.0));
         let on = view.top == (i == 1);
         let resp = ui.interact(part, Id::new(("view", i)), Sense::click());
@@ -98,7 +98,7 @@ fn colors(ui: &mut Ui, id: &str, title: &str, ids: &[u8], value: &mut u8, white7
     if marked { ui.painter().rect_filled(r, 10.0, th().btn); }
     let (name, _) = color(*value, white7);
     label(ui.painter(), r.min + vec2(10.0, 16.0), Align2::LEFT_CENTER, title, 14.0, th().text, w - 90.0);
-    note(ui, pos2(r.right() - 10.0, r.top() + 16.0), Align2::RIGHT_CENTER, name, 80.0);
+    note(ui, pos2(r.right() - 10.0, r.top() + 16.0), Align2::RIGHT_CENTER, tr(name), 80.0);
     let line = Rect::from_min_max(pos2(r.left() + 10.0, r.top() + 29.0), pos2(r.right() - 10.0, r.bottom() - 5.0));
     let list: Vec<(&str, u32)> = ids.iter().map(|&i| color(i, white7)).collect();
     let size = ((line.width() - 20.0) / ids.len() as f32).min(26.0);
@@ -114,7 +114,7 @@ fn effects(ui: &mut Ui, p: &mut Profile) -> bool {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 148.0), Sense::hover());
     let size = vec2((w - 8.0) / 2.0, 70.0);
-    let names = [("Éteint", "Anneau éteint"), ("Réactif au son", "L'anneau suit le son"), ("Fixe", "Couleur fixe"), ("Respiration", "La lumière monte et descend")];
+    let names = [("rgb.off", "rgb.off_tip"), ("rgb.sound", "rgb.sound_tip"), ("rgb.solid", "rgb.solid_tip"), ("rgb.breath", "rgb.breath_tip")];
     for (i, (name, tip)) in names.into_iter().enumerate() {
         let tile = Rect::from_min_size(r.min + vec2((i % 2) as f32 * (size.x + 8.0), (i / 2) as f32 * (size.y + 8.0)), size);
         let on = p.ring as usize == i;
@@ -134,8 +134,8 @@ fn effects(ui: &mut Ui, p: &mut Profile) -> bool {
             2 => { ui.painter().circle_filled(c, 12.0, tint); }
             _ => for (radius, mix) in [(13.0, 0.25), (9.0, 0.55), (5.0, 1.0)] { ui.painter().circle_filled(c, radius, lerp(shade, tint, mix)); },
         }
-        label(ui.painter(), pos2(body.center().x, body.bottom() - 15.0), Align2::CENTER_CENTER, name, 13.0, ink, body.width() - 8.0);
-        if resp.on_hover_text(tip).clicked() { p.ring = i as u8; changed = true; }
+        label(ui.painter(), pos2(body.center().x, body.bottom() - 15.0), Align2::CENTER_CENTER, tr(name), 13.0, ink, body.width() - 8.0);
+        if resp.on_hover_text(tr(tip)).clicked() { p.ring = i as u8; changed = true; }
     }
     changed
 }
@@ -146,14 +146,14 @@ fn tab_content(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>
     let mut device = false;
     match view.tab {
         0 => {
-            ui.label(egui::RichText::new("Effet").size(12.5).color(th().dim));
+            ui.label(egui::RichText::new(tr("rgb.effect")).size(12.5).color(th().dim));
             device |= effects(ui, p);
             ui.add_space(6.0);
             if p.ring >= 2 {
                 let mut value = p.color * 2;
-                if colors(ui, "ring-color", "Couleur", &RING, &mut value, false, false) { p.color = value / 2; device = true; }
+                if colors(ui, "ring-color", tr("rgb.color"), &RING, &mut value, false, false) { p.color = value / 2; device = true; }
             } else {
-                let text = if p.ring == 0 { "L'anneau est éteint." } else { "La table choisit les couleurs en suivant le son. L'aperçu est indicatif." };
+                let text = if p.ring == 0 { tr("rgb.ring_off") } else { tr("rgb.ring_auto") };
                 ui.add(egui::Label::new(egui::RichText::new(text).size(12.5).color(th().dim)).wrap(true));
             }
         }
@@ -161,8 +161,8 @@ fn tab_content(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>
             let (r, _) = ui.allocate_exact_size(vec2(w, 62.0), Sense::hover());
             if view.focus == 10 + i { ui.painter().rect_filled(r, 10.0, th().btn); }
             let chosen = PAD_COLORS.iter().position(|c| c.1 == p.pads[i].color);
-            label(ui.painter(), r.min + vec2(10.0, 16.0), Align2::LEFT_CENTER, &format!("Pad {}", i + 1), 14.0, th().text, w - 90.0);
-            note(ui, pos2(r.right() - 10.0, r.top() + 16.0), Align2::RIGHT_CENTER, chosen.map_or("Pas réglée", |k| PAD_COLORS[k].0), 80.0);
+            label(ui.painter(), r.min + vec2(10.0, 16.0), Align2::LEFT_CENTER, &trf("pad.name", &[&(i + 1)]), 14.0, th().text, w - 90.0);
+            note(ui, pos2(r.right() - 10.0, r.top() + 16.0), Align2::RIGHT_CENTER, tr(chosen.map_or("rgb.unset", |k| PAD_COLORS[k].0)), 80.0);
             let line = Rect::from_min_max(pos2(r.left() + 10.0, r.top() + 29.0), pos2(r.right() - 10.0, r.bottom() - 5.0));
             let list: Vec<(&str, u32)> = PAD_COLORS.iter().map(|&(n, c)| (n, (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32)).collect();
             if let Some(k) = dots(ui, line, ["pad1", "pad2", "pad3", "pad4"][i], &list, chosen, ((line.width() - 20.0) / 8.0).min(26.0)) {
@@ -172,26 +172,26 @@ fn tab_content(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>
             }
         },
         2 => {
-            device |= colors(ui, "unmuted", "Piste active", &ON, &mut p.unmuted, true, false);
-            device |= colors(ui, "muted", "Piste coupée", &OFF, &mut p.muted, false, false);
+            device |= colors(ui, "unmuted", tr("rgb.active"), &ON, &mut p.unmuted, true, false);
+            device |= colors(ui, "muted", tr("rgb.muted"), &OFF, &mut p.muted, false, false);
             let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
-            label(ui.painter(), pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, "Voyant des pistes coupées", 14.0, th().text, w - 64.0);
+            label(ui.painter(), pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, tr("rgb.mute_light"), 14.0, th().text, w - 64.0);
             switch_shape(ui, Rect::from_min_size(pos2(r.right() - 50.0, r.center().y - 11.0), vec2(42.0, 22.0)), Id::new("mute-light"), p.mute_light);
-            if resp.on_hover_text("Voyant rouge sur la table quand une piste est coupée").clicked() {
+            if resp.on_hover_text(tr("rgb.mute_light_tip")).clicked() {
                 p.mute_light = !p.mute_light;
                 cmds.push(if p.mute_light { Cmd::Device } else { Cmd::LedTest(None) });
             }
-            ui.add(egui::Label::new(egui::RichText::new("Clique un bouton Mute sur la table pour voir son autre état. La piste n'est pas coupée.").size(12.5).color(th().dim)).wrap(true));
+            ui.add(egui::Label::new(egui::RichText::new(tr("rgb.flip")).size(12.5).color(th().dim)).wrap(true));
         }
-        3 => for (k, (value, title)) in [(&mut p.live, "Mix live"), (&mut p.personal, "Mix perso"), (&mut p.chat, "Mix chat")].into_iter().enumerate() {
-            device |= colors(ui, title, title, &[0, 1, 2, 3, 4, 5, 6, 7], value, false, view.focus == 1 + k);
+        3 => for (k, (value, title)) in [(&mut p.live, "rgb.mix_live"), (&mut p.personal, "rgb.mix_personal"), (&mut p.chat, "rgb.mix_chat")].into_iter().enumerate() {
+            device |= colors(ui, title, tr(title), &[0, 1, 2, 3, 4, 5, 6, 7], value, false, view.focus == 1 + k);
         },
         _ => {
-            ui.label(egui::RichText::new("Bruit et retour casque").size(14.0));
-            ui.add(egui::Label::new(egui::RichText::new("Couleur de ces deux touches quand elles sont éteintes.").size(12.5).color(th().dim)).wrap(true));
+            ui.label(egui::RichText::new(tr("rgb.keys_title")).size(14.0));
+            ui.add(egui::Label::new(egui::RichText::new(tr("rgb.keys_text")).size(12.5).color(th().dim)).wrap(true));
             let (r, _) = ui.allocate_exact_size(vec2(w, 90.0), Sense::hover());
             let width = (w - 8.0) / 2.0;
-            for (i, (name, white)) in [("Blanches", true), ("Sombres", false)].into_iter().enumerate() {
+            for (i, (name, white)) in [(tr("rgb.white"), true), (tr("rgb.dark"), false)].into_iter().enumerate() {
                 let tile = Rect::from_min_size(r.min + vec2(i as f32 * (width + 8.0), 0.0), vec2(width, 90.0));
                 let on = p.keys_white == white;
                 let id = Id::new(("keys", i));
@@ -235,7 +235,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         if hover > 0.0 && !on { ui.painter().rect_filled(r.shrink(2.0), 12.0, Color32::from_white_alpha((hover * 16.0) as u8)); }
         let color = lerp(th().dim, th().text, lit.max(hover));
         draw_icon(ui.painter(), *icon, pos2(r.center().x, r.top() + 19.0), 20.0, color);
-        label(ui.painter(), pos2(r.center().x, r.top() + 41.0), Align2::CENTER_CENTER, name, 12.5, color, w - 4.0);
+        label(ui.painter(), pos2(r.center().x, r.top() + 41.0), Align2::CENTER_CENTER, tr(name), 12.5, color, w - 4.0);
         if resp.clicked() { view.tab = i; view.focus = FIRST[i]; assets.flash = ui.input(|x| x.time); }
     }
     };
@@ -256,8 +256,8 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     card(ui.painter(), light);
     area(ui, light.shrink2(vec2(14.0, 9.0)), "brightness", |ui| {
         let w = ui.available_width();
-        ui.label(egui::RichText::new("Luminosité").size(14.0));
-        let slider = egui::Slider::new(&mut s.p.brightness, 0..=100).custom_formatter(|v, _| format!("{v:.0} %"))
+        ui.label(egui::RichText::new(tr("rgb.brightness")).size(14.0));
+        let slider = egui::Slider::new(&mut s.p.brightness, 0..=100).custom_formatter(|v, _| trf("unit.percent", &[&format!("{v:.0}")]))
             .custom_parser(|t| t.trim().trim_end_matches('%').trim().parse().ok());
         if bar(ui, slider, w).changed() { cmds.push(Cmd::Device); }
     });

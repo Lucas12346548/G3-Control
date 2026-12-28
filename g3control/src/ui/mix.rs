@@ -55,7 +55,7 @@ fn head(ui: &mut Ui, r: Rect, i: usize, s: &Shared, assets: &mut Assets) -> bool
     let resp = ui.interact(r, id, Sense::click());
     let (body, shade, color) = pressable(ui, &resp, r, id, if empty { th().accent_bg } else { th().btn }, th().text);
     ui.painter().rect_filled(body, 12.0, shade);
-    let name = match apps.len() { 0 => "Ajouter".to_string(), 1 => short_name(&apps[0]), n => format!("{} +{}", short_name(&apps[0]), n - 1) };
+    let name = match apps.len() { 0 => tr("common.add").to_string(), 1 => short_name(&apps[0]), n => format!("{} +{}", short_name(&apps[0]), n - 1) };
     // L'icône s'efface quand le nom a besoin de toute la largeur
     let room_for_icon = text_width(ui, &name, 14.5) <= body.width() - 50.0;
     let left = if room_for_icon && !empty { 42.0 } else { 6.0 };
@@ -67,10 +67,10 @@ fn head(ui: &mut Ui, r: Rect, i: usize, s: &Shared, assets: &mut Assets) -> bool
     }
     let width = body.width() - left - 3.0;
     label(ui.painter(), pos2(middle, body.center().y - 9.0), Align2::CENTER_CENTER, &name, 14.5, color, width);
-    let long = format!("Piste {} · Changer", i + 1);
-    let under = if empty || text_width(ui, &long, 12.5) > width { format!("Piste {}", i + 1) } else { long };
+    let long = trf("track.change", &[&(i + 1)]);
+    let under = if empty || text_width(ui, &long, 12.5) > width { trf("track.name", &[&(i + 1)]) } else { long };
     note(ui, pos2(middle, body.center().y + 11.0), Align2::CENTER_CENTER, &under, width);
-    let tip = if empty { format!("Choisir les applications de la piste {}", i + 1) } else { format!("{}\nClique pour changer", apps.join(", ")) };
+    let tip = if empty { trf("track.choose", &[&(i + 1)]) } else { format!("{}\n{}", apps.iter().map(|a| source_label(a)).collect::<Vec<_>>().join(", "), tr("track.click_change")) };
     resp.on_hover_text(tip).clicked()
 }
 
@@ -91,12 +91,12 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
     let mute_rect = Rect::from_min_max(pos2(inner.left(), link_rect.top() - 50.0), pos2(inner.right(), link_rect.top() - 6.0));
     if shareable {
         let on = s.p.to_mic[i];
-        let tip = if on { format!("Le son de la piste {} part dans ton micro. Clique pour arrêter.", i + 1) }
-            else if apps.iter().any(|a| a.to_lowercase().contains("discord")) { "Envoyer le son de cette piste dans ton micro. Attention : avec Discord, tes amis vont s'entendre.".into() }
-            else if apps.iter().any(|a| a == engine::MASTER) { "Envoyer tout le son du PC dans ton micro, sauf Discord".into() }
-            else { format!("Envoyer le son de la piste {} dans ton micro", i + 1) };
-        let resp = if on { primary(ui, link_rect, Id::new(("tomic", i)), Some(Icon::Link), "Vers micro") }
-            else { button(ui, link_rect, Id::new(("tomic", i)), th().btn, Some(Icon::Link), "Vers micro", th().text) };
+        let tip = if on { trf("track.to_mic_on", &[&(i + 1)]) }
+            else if apps.iter().any(|a| a.to_lowercase().contains("discord")) { tr("track.to_mic_discord").into() }
+            else if apps.iter().any(|a| a == engine::MASTER) { tr("track.to_mic_all").into() }
+            else { trf("track.to_mic_off", &[&(i + 1)]) };
+        let resp = if on { primary(ui, link_rect, Id::new(("tomic", i)), Some(Icon::Link), tr("track.to_mic")) }
+            else { button(ui, link_rect, Id::new(("tomic", i)), th().btn, Some(Icon::Link), tr("track.to_mic"), th().text) };
         if resp.on_hover_text(tip).clicked() { cmds.push(Cmd::ToMic(i)); }
     }
     let value_y = mute_rect.top() - 18.0;
@@ -116,25 +116,24 @@ fn track(ui: &mut Ui, r: Rect, i: usize, s: &mut Shared, assets: &mut Assets, cm
     if shown != target { ui.ctx().request_repaint(); }
     let (picked, resp) = fader(ui, fader_rect, Id::new(("fader", i)), shown, assets.meter[i], !empty, muted);
     let voice = voice_track(s) == Some(i);
-    if voice { resp.on_hover_text("Volume de ta voix, le même que dans la page Soundboard. Pour monter plus fort, règle-le là-bas."); }
-    else if !empty { resp.on_hover_text(format!("Volume de la piste {}. Fais glisser pour régler.", i + 1)); }
+    if voice { resp.on_hover_text(tr("track.voice_tip")); }
+    else if !empty { resp.on_hover_text(trf("track.volume_tip", &[&(i + 1)])); }
     if let Some(v) = picked {
         if v != s.level[i] { s.level[i] = v; cmds.push(Cmd::Level(i, v)); }
         assets.glide[i] = Glide { from: v as f32, to: v as f32, start: now };
     }
     // Piste de la voix : le nombre affiché est ce que Discord reçoit, pas seulement le niveau Windows
     let shown_value = if voice { (s.level[i] as f32 * s.p.mic_volume).round() as u32 } else { s.level[i] as u32 };
-    label(ui.painter(), pos2(cx, value_y), Align2::CENTER_CENTER, &format!("{shown_value} %"), 22.0, if empty { th().off } else { th().text }, inner.width());
+    label(ui.painter(), pos2(cx, value_y), Align2::CENTER_CENTER, &trf("unit.percent", &[&shown_value]), 22.0, if empty { th().off } else { th().text }, inner.width());
 
     if empty {
         ui.painter().rect_filled(mute_rect, 12.0, lerp(well(), th().btn, 0.45));
-        content(ui, mute_rect, Some(if muted { Icon::MicOff } else { Icon::Speaker }), "Mute", 14.0, th().off);
+        content(ui, mute_rect, Some(if muted { Icon::MicOff } else { Icon::Speaker }), tr("track.mute"), 14.0, th().off);
     } else {
         let mics = apps.iter().all(|a| is_mic(a));
         let icon = match (mics, muted) { (true, true) => Icon::MicOff, (true, false) => Icon::Mic, _ => Icon::Speaker };
-        let (fill, text, color) = if muted { (RED, "Muet", Color32::WHITE) } else { (th().btn, "Mute", th().text) };
-        let what = if mics { "le micro" } else { "le son" };
-        let tip = if muted { format!("Réactiver {what} de la piste {}", i + 1) } else { format!("Couper {what} de la piste {}", i + 1) };
+        let (fill, text, color) = if muted { (RED, tr("track.muted"), Color32::WHITE) } else { (th().btn, tr("track.mute"), th().text) };
+        let tip = trf(match (muted, mics) { (true, true) => "track.unmute_mic", (true, false) => "track.unmute_sound", (false, true) => "track.mute_mic", (false, false) => "track.mute_sound" }, &[&(i + 1)]);
         // Coupée, la piste garde un halo rouge
         let red = muted as u8 as f32;
         fx::glow(ui.painter(), mute_rect, 10.0, RED, 0.55 * red, 8.0);
@@ -158,6 +157,16 @@ fn key(ui: &mut Ui, r: Rect, id: &str, on: bool, icon: Icon, title: &str, state:
     label(ui.painter(), c + vec2(0.0, shift - 9.0), Align2::CENTER_CENTER, title, 14.0, color, body.width() - 10.0);
     note(ui, c + vec2(0.0, shift + 11.0), Align2::CENTER_CENTER, state, body.width() - 10.0);
     resp
+}
+
+/// Première lettre en minuscule, pour placer un mot au milieu d'une phrase (« F1 » ne change pas)
+fn lower_first(text: &str) -> String {
+    let mut letters = text.chars();
+    let second = text.chars().nth(1);
+    match letters.next() {
+        Some(c) if second.is_some_and(char::is_lowercase) => c.to_lowercase().chain(letters).collect(),
+        _ => text.into(),
+    }
 }
 
 /// Un pad : joue ou arrête son son
@@ -189,12 +198,12 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
     let c = body.center();
     if empty {
         draw_icon(ui.painter(), Icon::Plus, c - vec2(0.0, 11.0), 18.0, th().dim);
-        note(ui, c + vec2(0.0, 12.0), Align2::CENTER_CENTER, "Ajouter un son", body.width() - 8.0);
+        note(ui, c + vec2(0.0, 12.0), Align2::CENTER_CENTER, tr("pad.add"), body.width() - 8.0);
     } else {
         let icon = body.height() >= 92.0;
         if icon { draw_icon(ui.painter(), Icon::Note, pos2(c.x, body.top() + 26.0), 24.0, Color32::WHITE); }
         label_two_lines(ui.painter(), c + vec2(0.0, if icon { 6.0 } else { -9.0 }), &pad_title(pad, i), 16.0, Color32::WHITE, body.width() - 14.0);
-        let under = if s.p.keys[i] == 0 { format!("Pad {}", i + 1) } else { format!("Pad {} · F{}", i + 1, s.p.keys[i]) };
+        let under = if s.p.keys[i] == 0 { trf("pad.name", &[&(i + 1)]) } else { trf("pad.name_key", &[&(i + 1), &s.p.keys[i]]) };
         label(ui.painter(), pos2(c.x, body.bottom() - 14.0), Align2::CENTER_CENTER, &under, 12.0, Color32::from_white_alpha(210), body.width() - 8.0);
     }
     if s.playing[i] {
@@ -208,7 +217,7 @@ pub(super) fn pad(ui: &mut Ui, r: Rect, i: usize, s: &Shared, view: &mut View, c
             _ => { ui.painter().rect_stroke(body, 16.0, Stroke::new(4.0_f32, th().text)); }
         }
     }
-    let tip = if empty { format!("Choisir le son du pad {}", i + 1) } else { format!("Jouer ou arrêter le son du pad {} ({})", i + 1, key_name(s.p.keys[i]).replacen('T', "t", 1).replacen('A', "a", 1)) };
+    let tip = if empty { trf("pad.choose", &[&(i + 1)]) } else { trf("pad.play", &[&(i + 1), &lower_first(&key_name(s.p.keys[i]))]) };
     if resp.on_hover_text(tip).clicked() {
         view.sel = i;
         if empty { view.dialog = Some(Dialog::Sound(i)); } else { cmds.push(Cmd::Play(i)); }
@@ -229,8 +238,8 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     }
 
     let x = tracks.right() + 12.0;
-    let (_, button_text, ready) = update_state();
-    let news = ready.then_some(button_text);
+    let (_, _, ready) = update_state();
+    let news = ready.then_some(tr("mix.update"));
     let below = 40.0 + 26.0 + if news.is_some() { 48.0 } else { 0.0 };
     let keys = Rect::from_min_max(pos2(x, body.top()), pos2(body.right(), body.bottom() - below - 10.0));
     {
@@ -239,27 +248,27 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         let (kw, kh) = ((grid.width() - 10.0) / 2.0, (grid.height() - 20.0) / 3.0);
         let cell = |k: usize| Rect::from_min_size(grid.min + vec2((k % 2) as f32 * (kw + 10.0), (k / 2) as f32 * (kh + 10.0)), vec2(kw, kh));
         let noise = s.p.noise.min(2);
-        let state = if noise == 0 { "Arrêt".to_string() } else { format!("Niveau {noise}") };
-        if key(ui, cell(0), "noise", noise > 0, Icon::Mic, "Bruit", &state).on_hover_text("Réduction du bruit du micro : arrêt, niveau 1 léger, niveau 2 fort. Clique pour changer.").clicked() {
+        let state = if noise == 0 { tr("mix.off").to_string() } else { trf("mix.level", &[&noise]) };
+        if key(ui, cell(0), "noise", noise > 0, Icon::Mic, tr("mix.noise"), &state).on_hover_text(tr("mix.noise_tip")).clicked() {
             s.p.noise = (noise + 1) % 3;
             cmds.push(Cmd::Device);
         }
-        let state = if s.p.monitor { "Activé" } else { "Coupé" };
-        if key(ui, cell(1), "monitor", s.p.monitor, Icon::Headphones, "Retour casque", state).on_hover_text("Entendre ton micro directement dans le casque de la G3").clicked() {
+        let state = if s.p.monitor { tr("mix.on") } else { tr("mix.cut") };
+        if key(ui, cell(1), "monitor", s.p.monitor, Icon::Headphones, tr("mix.monitor"), state).on_hover_text(tr("mix.monitor_tip")).clicked() {
             s.p.monitor = !s.p.monitor;
             cmds.push(Cmd::Device);
         }
         for i in 0..4 { pad(ui, cell(i + 2), i, s, view, cmds, motion); }
 
         let stop = Rect::from_min_size(pos2(x, keys.bottom() + 10.0), vec2(side, 40.0));
-        if button(ui, stop, Id::new("stop"), th().btn, Some(Icon::Stop), "Arrêter les sons", th().text).on_hover_text("Arrêter tous les sons").clicked() { cmds.push(Cmd::Stop); }
+        if button(ui, stop, Id::new("stop"), th().btn, Some(Icon::Stop), tr("mix.stop"), th().text).on_hover_text(tr("mix.stop_tip")).clicked() { cmds.push(Cmd::Stop); }
         let text = status(s);
         let line = Rect::from_min_size(pos2(x, stop.bottom() + 4.0), vec2(side, 22.0));
         note(ui, line.center(), Align2::CENTER_CENTER, &text, side);
         if !text.is_empty() { ui.interact(line, Id::new("status"), Sense::hover()).on_hover_text(text); }
         if let Some(action) = news {
             let r = Rect::from_min_size(pos2(x, line.bottom() + 6.0), vec2(side, 40.0));
-            if primary(ui, r, Id::new("maj"), Some(Icon::Download), &format!("{action} la mise à jour")).on_hover_text("Télécharge la nouvelle version, puis relance G3 Control").clicked() { update::install(); }
+            if primary(ui, r, Id::new("maj"), Some(Icon::Download), action).on_hover_text(tr("mix.update_tip")).clicked() { update::install(); }
         }
     };
     anchor

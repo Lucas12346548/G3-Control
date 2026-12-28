@@ -50,7 +50,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         label(ui.painter(), head.min + vec2(46.0, 3.0), Align2::LEFT_TOP, concat!("G3 Control ", env!("CARGO_PKG_VERSION")), 15.0, Color32::WHITE, head.width() - 46.0);
         let dot = if s.connected { GREEN } else { WARN };
         ui.painter().circle_filled(head.min + vec2(50.0, 30.0), 4.0, dot);
-        label(ui.painter(), head.min + vec2(60.0, 30.0), Align2::LEFT_CENTER, if s.connected { "G3 connectée" } else { "G3 absente : branche le câble USB" }, 12.5, Color32::from_white_alpha(215), head.width() - 60.0);
+        label(ui.painter(), head.min + vec2(60.0, 30.0), Align2::LEFT_CENTER, if s.connected { tr("head.connected") } else { tr("menu.unplugged") }, 12.5, Color32::from_white_alpha(215), head.width() - 60.0);
 
         // Les quatre sons
         for (i, cell) in four(ui, 52.0).into_iter().enumerate() {
@@ -79,32 +79,32 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
             let icon = match (mics, muted) { (true, true) => Icon::MicOff, (true, false) => Icon::Mic, _ => Icon::Speaker };
             draw_icon(ui.painter(), icon, pos2(cell.center().x, cell.top() + 14.0), 15.0, color);
             if muted && !mics { ui.painter().line_segment([pos2(cell.center().x - 8.0, cell.top() + 7.0), pos2(cell.center().x + 8.0, cell.top() + 21.0)], Stroke::new(2.0_f32, color)); }
-            let name = match s.p.assign[i].first() { Some(a) if a == engine::MASTER => "Principal".into(), Some(a) => short_name(a), None => format!("Piste {}", i + 1) };
+            let name = match s.p.assign[i].first() { Some(a) if a == engine::MASTER => tr("source.master_short").into(), Some(a) => short_name(a), None => trf("track.name", &[&(i + 1)]) };
             label(ui.painter(), pos2(cell.center().x, cell.bottom() - 9.0), Align2::CENTER_CENTER, &name, 11.0, color, cell.width() - 6.0);
             if used && resp.clicked() { cmds.push(Cmd::Mute(i)); }
         }
         line(ui);
-        if row(ui, Icon::Stop, "Arrêter les sons", End::Nothing) { cmds.push(Cmd::Stop); }
-        if row(ui, Icon::Speaker, "Couper les sons", End::Toggle(s.p.board_mute)) { s.p.board_mute = !s.p.board_mute; cmds.push(Cmd::Volumes); }
+        if row(ui, Icon::Stop, tr("mix.stop"), End::Nothing) { cmds.push(Cmd::Stop); }
+        if row(ui, Icon::Speaker, tr("board.mute"), End::Toggle(s.p.board_mute)) { s.p.board_mute = !s.p.board_mute; cmds.push(Cmd::Volumes); }
         line(ui);
-        if row(ui, Icon::Game, "Mode jeu", End::Toggle(s.p.game_mode)) { s.p.game_mode = !s.p.game_mode; }
-        if row(ui, Icon::Power, "Démarrer avec Windows", End::Toggle(view.auto)) { view.auto = !view.auto; tray::set_autostart(view.auto); }
+        if row(ui, Icon::Game, tr("set.game"), End::Toggle(s.p.game_mode)) { s.p.game_mode = !s.p.game_mode; }
+        if row(ui, Icon::Power, tr("set.autostart"), End::Toggle(view.auto)) { view.auto = !view.auto; tray::set_autostart(view.auto); }
         line(ui);
-        if row(ui, Icon::Window, "Ouvrir G3 Control", End::Nothing) { view.action = Some(Action::Open(0)); }
-        if view.window && row(ui, Icon::Stop, "Masquer la fenêtre", End::Nothing) { view.action = Some(Action::Hide); }
-        if row(ui, Icon::Refresh, "Redémarrer la connexion à la G3", End::Nothing) { cmds.push(Cmd::Reconnect); }
+        if row(ui, Icon::Window, tr("menu.open"), End::Nothing) { view.action = Some(Action::Open(0)); }
+        if view.window && row(ui, Icon::Stop, tr("menu.hide"), End::Nothing) { view.action = Some(Action::Hide); }
+        if row(ui, Icon::Refresh, tr("menu.restart"), End::Nothing) { cmds.push(Cmd::Reconnect); }
         if update::enabled() {
             let (text, ready) = match update::state() {
-                update::State::Available(v) => (format!("Installer la version {v}"), true),
-                update::State::Checking => ("Recherche en cours…".into(), false),
-                update::State::Installing(v) => (format!("Installation de la {v}…"), false),
-                update::State::UpToDate => ("Tu as la dernière version".into(), false),
-                update::State::Failed => ("Mise à jour impossible. Réessayer".into(), false),
-                update::State::Idle => ("Chercher une mise à jour".into(), false),
+                update::State::Available(v) => (trf("menu.install", &[&v]), true),
+                update::State::Checking => (tr("update.checking").into(), false),
+                update::State::Installing(v) => (trf("menu.installing", &[&v]), false),
+                update::State::UpToDate => (tr("menu.uptodate").into(), false),
+                update::State::Failed => (tr("menu.failed").into(), false),
+                update::State::Idle => (tr("menu.check").into(), false),
             };
             if row(ui, Icon::Download, &text, End::Nothing) { if ready { update::install(); } else { update::look(); } }
         }
-        if row(ui, Icon::Power, "Quitter", End::Nothing) { view.action = Some(Action::Quit); }
+        if row(ui, Icon::Power, tr("common.quit"), End::Nothing) { view.action = Some(Action::Quit); }
         height = ui.min_rect().height() + 20.0;
     });
     height

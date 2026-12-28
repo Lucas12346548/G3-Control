@@ -431,9 +431,9 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 // Le son de la piste part (ou ne part plus) dans le micro
                 Cmd::ToMic(i) => {
                     let on = !s.p.to_mic[i];
-                    if on && !is_virtual(&s.p.output) { s.msg = "Il faut le câble virtuel : va dans la page Soundboard".into(); continue; }
+                    if on && !is_virtual(&s.p.output) { s.msg = crate::i18n::tr("msg.need_cable").into(); continue; }
                     s.p.to_mic[i] = on;
-                    s.msg = if on { format!("Piste {} envoyée dans ton micro. Coupe la suppression du bruit dans Discord.", i + 1) } else { format!("Piste {} retirée de ton micro", i + 1) };
+                    s.msg = crate::i18n::trf(if on { "msg.to_mic_on" } else { "msg.to_mic_off" }, &[&(i + 1)]);
                     // Les amis doivent aussi entendre la voix : le mélange est activé
                     if on && !s.p.mic_on && !s.p.input.is_empty() {
                         s.p.mic_on = true;
@@ -483,12 +483,12 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                     // Relecture des 4 registres : les réponses arrivent dans les lignes "reçu"
                     for t in 0..4 { let _ = d.write(&frame(4, 0x203e + 3 * t, None)); thread::sleep(Duration::from_millis(15)); }
                     sent_led = None;
-                } else { s.msg = "MAONO G3 absente".into(); },
+                } else { s.msg = crate::i18n::tr("msg.no_g3").into(); },
                 Cmd::DiagSeen(step, seen) => journal(format!("DIAG étape {} voyants rouges vus {seen:?}", step + 1)),
                 // Les anciennes sorties sont fermées avant d'en ouvrir d'autres
                 Cmd::Reopen => { drop(std::mem::take(&mut audio)); crate::auto::prepare(&mut s.p); let r = Audio::open(&s.p); audio = r.0;
                     // La confirmation de l'import reste affichée si le son repart sans erreur
-                    if !r.1.is_empty() || s.msg != "Profil importé" { s.msg = r.1; }
+                    if !r.1.is_empty() || s.msg != crate::i18n::tr("msg.imported") { s.msg = r.1; }
                     crate::auto::sync(&mut s.p, audio.mic.is_some()); }
                 Cmd::Volumes => audio.volumes(&s.p),
                 Cmd::PadColors => if let Some(d) = &dev { pad_colors(d, &s.p); },
@@ -599,7 +599,7 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                 if audio.mic.is_some() && !mic { audio = Audio::default(); }
                 // Un son en cours n'est jamais coupé pour réessayer d'ouvrir le micro
                 if present && mic && audio.mic.is_none() && !audio.busy() { drop(std::mem::take(&mut audio)); let r = Audio::open(&p); audio = r.0; if !r.1.is_empty() { shared.lock().unwrap().msg = r.1; } }
-                if !present && audio.out.is_some() { audio = Audio::default(); shared.lock().unwrap().msg = "Destination du soundboard déconnectée".into(); }
+                if !present && audio.out.is_some() { audio = Audio::default(); shared.lock().unwrap().msg = crate::i18n::tr("msg.output_gone").into(); }
             }
             crate::auto::sync(&mut shared.lock().unwrap().p, audio.mic.is_some());
         }

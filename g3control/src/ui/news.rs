@@ -103,13 +103,13 @@ pub(super) fn draw(ctx: &egui::Context, view: &mut View, motion: bool) {
         let x = badge.right() + 14.0;
         let current = notes::installed();
         let (title, subtitle) = match news.since {
-            Some(_) => ("Quoi de neuf", format!("G3 Control est passé à la version {}", news.releases.first().map_or("", |r| r.name))),
-            None => ("Historique des mises à jour", format!("De la plus récente à la plus ancienne. Installée : {}.{}", current.0, current.1)),
+            Some(_) => (tr("news.title"), trf("news.moved", &[&news.releases.first().map_or("", |r| r.name)])),
+            None => (tr("news.history"), trf("news.order", &[&format!("{}.{}", current.0, current.1)])),
         };
         label(ui.painter(), pos2(x, inner.top() + 1.0), Align2::LEFT_TOP, title, 22.0, th().text, inner.right() - x - 40.0);
         label(ui.painter(), pos2(x, inner.top() + 29.0), Align2::LEFT_TOP, &subtitle, 13.0, th().dim, inner.right() - x - 40.0);
         let cross = Rect::from_min_size(pos2(inner.right() - 30.0, inner.top()), Vec2::splat(30.0));
-        if button(ui, cross, Id::new("news-x"), th().btn, Some(Icon::Close), "", th().text).on_hover_text("Fermer").clicked() { close = true; }
+        if button(ui, cross, Id::new("news-x"), th().btn, Some(Icon::Close), "", th().text).on_hover_text(tr("common.close")).clicked() { close = true; }
 
         let footer = inner.bottom() - 36.0;
         let body = Rect::from_min_max(pos2(inner.left(), inner.top() + 62.0), pos2(inner.right(), footer - 14.0));
@@ -120,7 +120,7 @@ pub(super) fn draw(ctx: &egui::Context, view: &mut View, motion: bool) {
                 let fresh: Vec<&Release> = news.releases.iter().filter(|r| r.number > since && r.number <= current).collect();
                 let several = fresh.len() > 1;
                 scroll(ui, body, "new", |ui| for release in fresh {
-                    if several { line(ui, &format!("Version {}", release.name), 17.0, th().accent); ui.add_space(6.0); }
+                    if several { line(ui, &trf("common.version", &[&release.name]), 17.0, th().accent); ui.add_space(6.0); }
                     details(ui, release);
                     ui.add_space(10.0);
                 });
@@ -134,7 +134,7 @@ pub(super) fn draw(ctx: &egui::Context, view: &mut View, motion: bool) {
                     for (i, release) in news.releases.iter().enumerate() {
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
                         let (fill, ink) = if i == chosen { (th().accent, th().on_accent) } else { (th().btn, th().text) };
-                        if button(ui, r, Id::new(("version", i)), fill, None, &format!("Version {}", release.name), ink).clicked() { picked = Some(i); }
+                        if button(ui, r, Id::new(("version", i)), fill, None, &trf("common.version", &[&release.name]), ink).clicked() { picked = Some(i); }
                     }
                 });
                 if let Some(release) = news.releases.get(chosen) {
@@ -146,11 +146,11 @@ pub(super) fn draw(ctx: &egui::Context, view: &mut View, motion: bool) {
         }
 
         let done = Rect::from_min_size(pos2(inner.right() - 150.0, footer), vec2(150.0, 36.0));
-        let text = if news.since.is_some() { "J'ai compris" } else { "Fermer" };
+        let text = if news.since.is_some() { tr("news.ok") } else { tr("common.close") };
         if primary(ui, done, Id::new("news-ok"), None, text).clicked() { close = true; }
         if news.since.is_some() {
             let older = Rect::from_min_size(pos2(inner.left(), footer), vec2(130.0, 36.0));
-            if button(ui, older, Id::new("news-old"), th().btn, None, "Historique", th().text).on_hover_text("Les notes des anciennes versions").clicked() { history = true; }
+            if button(ui, older, Id::new("news-old"), th().btn, None, tr("news.older"), th().text).on_hover_text(tr("news.older_tip")).clicked() { history = true; }
         }
     });
     if history { view.news = Some(News::history()); ctx.request_repaint(); }

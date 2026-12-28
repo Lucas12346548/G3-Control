@@ -4,6 +4,7 @@ mod cable;
 mod capture;
 mod theme;
 mod engine;
+mod i18n;
 mod icons;
 mod notes;
 mod render;
@@ -14,6 +15,7 @@ mod ui;
 mod update;
 
 use engine::{Cmd, Shared};
+use i18n::tr;
 use sound::*;
 use std::{fs, sync::{atomic::{AtomicBool, Ordering}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 use windows::core::{w, HSTRING, PCWSTR};
@@ -94,6 +96,8 @@ impl Gui {
             .build(target).ok()?;
         view.outputs = names(false);
         view.inputs = names(true);
+        // La langue de Windows a pu changer depuis le lancement
+        i18n::load(&data_dir());
         Gui::with(window, view, None)
     }
     fn menu(target: &EventLoopWindowTarget<Wake>, view: &mut ui::View, at: (i32, i32)) -> Option<Gui> {
@@ -192,10 +196,10 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
     let picker = || rfd::FileDialog::new().set_parent(&gui.window);
     match request {
         ui::Dialog::Sound(i) => {
-            if let Some(f) = picker().add_filter("Audio", &["wav", "mp3", "ogg", "flac"]).pick_file() { shared.lock().unwrap().p.pads[i].file = Some(f); }
+            if let Some(f) = picker().add_filter(tr("dialog.audio"), &["wav", "mp3", "ogg", "flac"]).pick_file() { shared.lock().unwrap().p.pads[i].file = Some(f); }
         }
         ui::Dialog::Export => {
-            if let Some(f) = picker().add_filter("Profil G3", &["g3profil"]).set_file_name("MonG3.g3profil").save_file() {
+            if let Some(f) = picker().add_filter(tr("dialog.profile"), &["g3profil"]).set_file_name("MonG3.g3profil").save_file() {
                 let p = shared.lock().unwrap().p.clone();
                 let msg = export_file(&p, &f).unwrap_or_else(|e| e);
                 shared.lock().unwrap().msg = msg;
@@ -205,10 +209,10 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
             // Le téléchargement se fait à part : la table et la fenêtre restent utilisables
             static BUSY: AtomicBool = AtomicBool::new(false);
             if BUSY.swap(true, Ordering::SeqCst) { return; }
-            shared.lock().unwrap().msg = "Téléchargement de VB-CABLE…".into();
+            shared.lock().unwrap().msg = tr("msg.cable_download").into();
             let (shared, proxy) = (shared.clone(), proxy.clone());
             std::thread::spawn(move || {
-                let msg = cable::install().err().unwrap_or("Clique sur Install Driver, puis redémarre le PC");
+                let msg = cable::install().err().unwrap_or_else(|| tr("msg.cable_click"));
                 shared.lock().unwrap().msg = msg.into();
                 let _ = proxy.send_event(Wake::Changed);
                 BUSY.store(false, Ordering::SeqCst);
@@ -216,7 +220,7 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
         }
         ui::Dialog::Import => {
             // profile.json : un ancien dossier g3-profil
-            let Some(f) = picker().add_filter("Profil G3", &["g3profil", "json"]).pick_file() else { return };
+            let Some(f) = picker().add_filter(tr("dialog.profile"), &["g3profil", "json"]).pick_file() else { return };
             let sounds = data_dir().join("sons");
             let r = if f.extension().map_or(false, |e| e.eq_ignore_ascii_case("json")) {
                 let d = f.parent().unwrap_or(std::path::Path::new("."));
@@ -238,7 +242,7 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
                         let _ = tx.send(Cmd::Assigned(i));
                     }
                     let _ = tx.send(Cmd::Reopen); let _ = tx.send(Cmd::Device);
-                    s.msg = "Profil importé".into();
+                    s.msg = tr("msg.imported").into();
                 }
                 Err(e) => s.msg = e,
             }
@@ -281,6 +285,7 @@ fn main() {
     // Second processus de mise à jour : il travaille puis s'arrête
     if std::env::args().any(|a| a == "--maj-verifier") { std::process::exit(update::run_check()); }
     if std::env::args().any(|a| a == "--maj-installer") { std::process::exit(update::run_install()); }
+    i18n::load(&data_dir());
     let background = std::env::args().any(|a| a == "--background");
     let Some(event) = tray::single_instance(!background) else { return };
     let path = data_dir().join("profile.json");

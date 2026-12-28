@@ -67,7 +67,7 @@ Write-Host "RESULTAT clic ailleurs, menu fermé : $(-not (Visible 'Menu'))"
 # Ouvre la fenêtre (deuxième lancement), puis un faux jeu en plein écran
 Start-Process $exe | Out-Null
 Start-Sleep 8
-if (-not (Visible 'Mixage')) { throw 'la fenêtre ne s''ouvre pas' }
+if (-not (Visible 'Mix')) { throw 'la fenêtre ne s''ouvre pas' }
 Photo 'fenetre'
 Write-Host "RESULTAT fenêtre ouverte : mémoire $(Mo $p.Id) Mo"
 $jeu = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', @'
@@ -75,7 +75,7 @@ $jeu = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command'
 '@
 Start-Sleep 25
 Photo 'jeu'
-$ferme = -not (Visible 'Mixage')
+$ferme = -not (Visible 'Mix')
 Write-Host "RESULTAT mode jeu, fenêtre fermée : $ferme, mémoire $(Mo $p.Id) Mo"
 Stop-Process -Id $jeu.Id -Force
 Stop-Process -Id $p.Id -Force
