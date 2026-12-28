@@ -202,7 +202,7 @@ fn discord(ui: &mut Ui, s: &mut Shared, view: &mut View, cmds: &mut Vec<Cmd>) {
     // Jusqu'à dix fois la voix : au-delà de 100 % elle peut saturer.
     // Même nombre que sur la piste du micro : le niveau de son fader compte dedans.
     let track = voice_track(s);
-    let name = match track { Some(t) => format!("Volume de ma voix (piste {})", t + 1), None => "Volume de ma voix".into() };
+    let name: String = match track { Some(t) => trf("board.voice_volume_n", &[&(t + 1)]), None => tr("board.voice_volume").into() };
     let mut voice = s.p.mic_volume * track.map_or(1.0, |t| s.level[t] as f32 / 100.0);
     if volume(ui, None, &name, &mut voice, 10.0) {
         s.p.mic_volume = voice;

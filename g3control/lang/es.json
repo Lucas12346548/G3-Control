@@ -330,6 +330,7 @@
   "notes.look": "Interfaz",
   "dialog.audio": "Audio",
   "dialog.profile": "Perfil G3",
+  "dialog.profile_file": "MiG3.g3profil",
   "msg.cable_download": "Descargando VB-CABLE…",
   "msg.cable_click": "Pulsa Install Driver y reinicia el PC",
   "msg.imported": "Perfil importado",

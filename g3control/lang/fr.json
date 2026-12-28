@@ -330,6 +330,7 @@
   "notes.look": "Interface",
   "dialog.audio": "Audio",
   "dialog.profile": "Profil G3",
+  "dialog.profile_file": "MonG3.g3profil",
   "msg.cable_download": "Téléchargement de VB-CABLE…",
   "msg.cable_click": "Clique sur Install Driver, puis redémarre le PC",
   "msg.imported": "Profil importé",

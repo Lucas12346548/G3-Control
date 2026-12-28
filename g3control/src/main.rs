@@ -199,7 +199,7 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
             if let Some(f) = picker().add_filter(tr("dialog.audio"), &["wav", "mp3", "ogg", "flac"]).pick_file() { shared.lock().unwrap().p.pads[i].file = Some(f); }
         }
         ui::Dialog::Export => {
-            if let Some(f) = picker().add_filter(tr("dialog.profile"), &["g3profil"]).set_file_name("MonG3.g3profil").save_file() {
+            if let Some(f) = picker().add_filter(tr("dialog.profile"), &["g3profil"]).set_file_name(tr("dialog.profile_file")).save_file() {
                 let p = shared.lock().unwrap().p.clone();
                 let msg = export_file(&p, &f).unwrap_or_else(|e| e);
                 shared.lock().unwrap().msg = msg;
