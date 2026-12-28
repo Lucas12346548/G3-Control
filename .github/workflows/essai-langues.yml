@@ -45,7 +45,8 @@ jobs:
       - name: Tests du code
         shell: pwsh
         run: |
-          ./tests.exe
+          # Programme sans console : PowerShell ne l'attend que si sa sortie est lue
+          ./tests.exe | Out-Host
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Installateur
         shell: pwsh
