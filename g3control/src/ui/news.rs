@@ -48,7 +48,10 @@ fn details(ui: &mut Ui, release: &Release) {
                     ui.set_width(ui.available_width() - 6.0);
                     ui.spacing_mut().item_spacing.y = 1.0;
                     if !item.title.is_empty() { line(ui, item.title, 14.0, th().text); }
-                    line(ui, item.text, 13.0, th().dim);
+                    // Seule à l'écran, l'explication commence par une majuscule
+                    let mut letters = item.text.chars();
+                    let text: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
+                    line(ui, &text, 13.0, th().dim);
                 });
             });
             ui.add_space(8.0);
