@@ -22,8 +22,8 @@ jobs:
           sh g3control/build.sh
           mkdir -p sortie/nouveau sortie/publie
           cp g3control/target/x86_64-pc-windows-gnu/release/g3control.exe sortie/publie/
-          (cd g3control && CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo test --no-run --release --target x86_64-pc-windows-gnu)
-          cp "$(ls -t g3control/target/x86_64-pc-windows-gnu/release/deps/g3control-*.exe | head -1)" sortie/tests.exe
+          (cd g3control && CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo test --no-run --release --bin g3control --target x86_64-pc-windows-gnu --message-format=json > ../tests.json)
+          cp "$(jq -r 'select(.profile.test == true and .executable != null) | .executable' tests.json)" sortie/tests.exe
           python3 essais/traces.py
           sh g3control/build.sh
           cp g3control/target/x86_64-pc-windows-gnu/release/g3control.exe sortie/nouveau/
