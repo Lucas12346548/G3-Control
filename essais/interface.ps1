@@ -1,5 +1,5 @@
 # Mémoire et processeur sur un vrai Windows, fenêtre ouverte sur chaque page puis fermée :
-# version 3.6 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
+# version 3.7 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Write-Host "résolution inchangée : $_" }
