@@ -44,6 +44,27 @@ $son = "$racine\nouveau\son.exe"
 $g3 = "$racine\nouveau\g3control.exe"
 $reglages = "$env:APPDATA\g3control"
 
+try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Write-Host "résolution inchangée : $_" }
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class W {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+    public struct POINT { public int X, Y; }
+}
+'@
+function Ouvrir-Soundboard {
+    $h = (Get-Process g3control | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+    if (-not $h) { throw 'fenêtre de G3 introuvable' }
+    [void][W]::SetForegroundWindow($h)
+    $pt = New-Object W+POINT; [void][W]::ClientToScreen($h, [ref]$pt)
+    [void][W]::SetCursorPos($pt.X + 436, $pt.Y + 28); Start-Sleep -Milliseconds 150
+    [void][W]::SetCursorPos($pt.X + 440, $pt.Y + 28); Start-Sleep -Milliseconds 250
+    [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 90; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+}
+
 function Lancer($volume, $arguments) {
     Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep 2
@@ -83,6 +104,9 @@ foreach ($cas in @(@('"CABLE Output"', 'le câble'), @('"Voicemeeter Out"', 'un 
     $entree, $attendu = $cas
     Lancer 1.0 $null
     $d = Start-Process ./Discord.exe -ArgumentList 'ecouter', $entree, '14' -PassThru -NoNewWindow -RedirectStandardOutput discord.txt
+    # G3 ne regarde Discord que sur la page Soundboard, qui l'affiche : on l'ouvre
+    Start-Sleep 1
+    Ouvrir-Soundboard
     Start-Sleep 10
     $journal = Get-Content "$reglages\journal_hid.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -like 'Discord*' }
     Write-Host "RESULTAT faux Discord sur $entree : $($journal -join ' puis ')"
