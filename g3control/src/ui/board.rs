@@ -45,7 +45,8 @@ fn toggle(ui: &mut Ui, icon: Icon, value: &mut bool, text: &str, tip: &str) -> b
     let resp = resp.on_hover_text(tip);
     if resp.clicked() { *value = !*value; }
     draw_icon(ui.painter(), icon, pos2(r.left() + 10.0, r.center().y), 18.0, if *value { th().accent } else { th().dim });
-    label(ui.painter(), pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, text, 13.5, th().text, r.width() - 78.0);
+    let room = r.width() - 78.0;
+    label(ui.painter(), pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, text, fitted(ui, text, 13.5, room), th().text, room);
     switch_shape(ui, Rect::from_min_size(pos2(r.right() - 44.0, r.center().y - 12.0), vec2(44.0, 24.0)), resp.id, *value);
     resp.clicked()
 }

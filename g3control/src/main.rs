@@ -17,7 +17,7 @@ use engine::{Cmd, Shared};
 use sound::*;
 use std::{fs, sync::{atomic::{AtomicBool, Ordering}, mpsc::{channel, Sender}, Arc, Mutex}, time::{Duration, Instant}};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{BOOL, HWND, POINT};
+use windows::Win32::Foundation::{BOOL, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
@@ -62,18 +62,35 @@ fn system_animations() -> bool {
     unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut BOOL as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
     on.as_bool()
 }
+/// La place libre de l'écran, sans la barre des tâches, en pixels : (gauche, haut, droite, bas)
+fn work_area(at: (i32, i32)) -> Option<RECT> {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTOPRIMARY), &mut info).as_bool().then_some(info.rcWork) }
+}
+/// Donne à la fenêtre une taille qui va avec l'écran, et la centre : 1040 × 640 comme avant,
+/// plus grande sur un grand écran, plus petite si l'écran ne peut pas la contenir
+fn fit_screen(window: &Window) {
+    let Some(area) = work_area((0, 0)) else { return };
+    let scale = window.scale_factor();
+    let (w, h) = ((area.right - area.left) as f64 / scale, (area.bottom - area.top) as f64 / scale);
+    let k = (h / 1040.0).clamp(1.0, 2.0);
+    // La place du bord et de la barre de titre
+    let size = LogicalSize::new((1040.0 * k).min(w - 16.0).floor(), (640.0 * k).min(h - 40.0).floor());
+    let _ = window.request_inner_size(size);
+    let outer = window.outer_size();
+    let x = area.left + (area.right - area.left - outer.width as i32) / 2;
+    let y = area.top + (area.bottom - area.top - outer.height as i32) / 2;
+    window.set_outer_position(PhysicalPosition::new(x.max(area.left), y.max(area.top)));
+}
 /// Pose le menu contre le point cliqué, sans sortir de l'écran, avec des coins arrondis
 fn place_menu(window: &Window, at: (i32, i32), size: PhysicalSize<u32>) {
     let (w, h) = (size.width as i32, size.height as i32);
-    unsafe {
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let monitor = MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
-        if GetMonitorInfoW(monitor, &mut info).as_bool() {
-            let area = info.rcWork;
+    if let Some(area) = work_area(at) {
             let x = (at.0 - w / 2).min(area.right - w - 8).max(area.left + 8);
             let y = if at.1 > (area.top + area.bottom) / 2 { (at.1 - h).min(area.bottom - h - 8) } else { at.1.max(area.top + 8) };
             window.set_outer_position(PhysicalPosition::new(x, y.max(area.top)));
-        }
+    }
+    unsafe {
         if let Some(hwnd) = hwnd(window) {
             let round = (24.0 * window.scale_factor()) as i32;
             // Windows garde la région et la libère avec la fenêtre
@@ -87,11 +104,13 @@ impl Gui {
         let window = WindowBuilder::new()
             .with_title(tray::TITLE)
             .with_inner_size(LogicalSize::new(1040.0, 640.0))
-            .with_min_inner_size(LogicalSize::new(860.0, 560.0))
+            // Tout rétrécit avec la fenêtre : elle tient sur un très petit écran
+            .with_min_inner_size(LogicalSize::new(520.0, 340.0))
             .with_window_icon(Icon::from_rgba(ICON.to_vec(), 64, 64).ok())
             .with_theme(Some(Theme::Dark))
             .with_visible(false)
             .build(target).ok()?;
+        fit_screen(&window);
         view.outputs = names(false);
         view.inputs = names(true);
         Gui::with(window, view, None)
@@ -126,7 +145,12 @@ impl Gui {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 || self.window.is_minimized() == Some(true) { return; }
         self.last = Instant::now();
-        let raw = self.input.take_egui_input(&self.window);
+        // La taille du dessin suit celle de la fenêtre ; le menu, lui, garde la sienne
+        let scale = self.window.scale_factor() as f32;
+        if self.menu.is_none() { self.ctx.set_zoom_factor(ui::zoom(size.width as f32 / scale, size.height as f32 / scale)); }
+        let mut raw = self.input.take_egui_input(&self.window);
+        let zoom = if self.menu.is_none() { ui::zoom(size.width as f32 / scale, size.height as f32 / scale) } else { 1.0 };
+        raw.max_texture_side = Some(ui::atlas(scale * zoom));
         let mut cmds = Vec::new();
         let mut height = 0.0;
         let is_menu = self.menu.is_some();
@@ -159,6 +183,14 @@ impl Gui {
         self.renderer.free_textures(&out.textures_delta);
         // Le menu prend la hauteur de son contenu avant d'être montré
         if let Some(at) = self.menu {
+            // Plus haut que l'écran (petit écran agrandi par Windows) : tout le menu rétrécit
+            let room = work_area(at).map_or(f32::MAX, |a| (a.bottom - a.top - 16) as f32);
+            let fit = ((room / (height * scale)).min(1.0) * 40.0).floor() / 40.0;
+            if (fit - self.ctx.zoom_factor()).abs() > 0.001 {
+                self.ctx.set_zoom_factor(fit);
+                self.schedule(Duration::ZERO);
+                return;
+            }
             let wanted = PhysicalSize::new((ui::menu::WIDTH * out.pixels_per_point).round() as u32, (height * out.pixels_per_point).round() as u32);
             if wanted.height.abs_diff(size.height) > 1 || wanted.width.abs_diff(size.width) > 1 {
                 let _ = self.window.request_inner_size(wanted);
