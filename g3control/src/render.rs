@@ -40,10 +40,11 @@ struct Slide {
     shift: (f32, f32),
     card: bool,
     start: Option<Instant>,
-    /// La page qui s'en va, puis la vraie image mise de côté pendant qu'on montre le mélange
+    /// La page qui s'en va, puis la nouvelle : pendant le passage, `fb` montre leur mélange
     old: Vec<u32>,
     new: Vec<u32>,
-    mixed: bool,
+    /// Une ligne de fond, réutilisée d'une image à l'autre
+    base: Vec<u32>,
 }
 
 impl Renderer {
@@ -77,7 +78,7 @@ impl Renderer {
     pub fn sliding(&self) -> bool { self.slide.is_some() }
 
     /// À appeler avant `paint` : garde ce qui est à l'écran dans `rect` pour le faire sortir
-    pub fn slide(&mut self, rect: [usize; 4], shift: (f32, f32), card: bool) {
+    pub fn slide(&mut self, rect: [usize; 4], shift: (f32, f32), card: bool, now: Instant) {
         let [w, h] = self.size;
         let [mut x0, mut y0, mut x1, mut y1] = [rect[0].min(w), rect[1].min(h), rect[2].min(w), rect[3].min(h)];
         if x0 >= x1 || y0 >= y1 { return; }
@@ -87,34 +88,51 @@ impl Renderer {
         if let Some(before) = &self.slide {
             let r = before.rect;
             (x0, y0, x1, y1, card) = (x0.min(r[0]), y0.min(r[1]), x1.max(r[2]), y1.max(r[3]), card && before.card);
-            self.compose(Instant::now());
+            self.compose(now, &[]);
         }
         let mut old = Vec::new();
         copy(&mut old, &self.fb, w, [x0, y0, x1, y1]);
         self.restore();
-        self.slide = Some(Slide { rect: [x0, y0, x1, y1], shift, card, start: None, old, new: Vec::new(), mixed: false });
+        self.slide = Some(Slide { rect: [x0, y0, x1, y1], shift, card, start: None, old, new: Vec::new(), base: Vec::new() });
     }
 
-    /// Après `paint` : écrit le mélange dans l'image et retourne la zone à montrer.
-    /// Il faut appeler `restore` une fois l'image montrée.
-    pub fn compose(&mut self, now: Instant) -> Option<[usize; 4]> {
+    /// Après `paint`, avec les zones qu'il vient de redessiner : écrit le mélange dans l'image
+    /// et retourne la zone à montrer
+    pub fn compose(&mut self, now: Instant, changed: &[[usize; 4]]) -> Option<[usize; 4]> {
+        let w = self.size[0];
         let slide = self.slide.as_mut()?;
         // Le départ est la première image montrée : un dessin long avant elle ne mange pas l'animation
         let t = slide.start.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32() / SLIDE);
         slide.start.get_or_insert(now);
         let rect = slide.rect;
-        if t >= 1.0 { self.slide = None; return Some(rect); }
+        let [x0, y0, x1, y1] = rect;
+        // La nouvelle page est gardée de côté une fois, puis seul ce qui a été redessiné est repris
+        if slide.new.is_empty() {
+            copy(&mut slide.new, &self.fb, w, rect);
+        } else {
+            for c in changed {
+                let (a, b) = (c[0].max(x0), c[2].min(x1));
+                if a >= b { continue; }
+                for y in c[1].max(y0)..c[3].min(y1) {
+                    slide.new[(y - y0) * (x1 - x0) + a - x0..][..b - a].copy_from_slice(&self.fb[y * w + a..y * w + b]);
+                }
+            }
+        }
+        if t >= 1.0 {
+            self.restore();
+            self.slide = None;
+            return Some(rect);
+        }
         self.mix(t);
         Some(rect)
     }
 
-    /// La vraie page revient dans l'image : le dessin suivant part d'elle
-    pub fn restore(&mut self) {
+    /// Remet la nouvelle page dans l'image, à la place du mélange
+    fn restore(&mut self) {
         let w = self.size[0];
-        let Some(slide) = self.slide.as_mut().filter(|s| s.mixed) else { return };
+        let Some(slide) = self.slide.as_ref().filter(|s| !s.new.is_empty()) else { return };
         let [x0, y0, x1, _] = slide.rect;
         for (row, line) in slide.new.chunks_exact(x1 - x0).enumerate() { self.fb[(y0 + row) * w + x0..][..line.len()].copy_from_slice(line); }
-        slide.mixed = false;
     }
 
     /// L'image à l'instant `t` (de 0 à 1) : la page sortante s'efface en glissant,
@@ -124,26 +142,30 @@ impl Renderer {
         let Some(slide) = self.slide.as_mut() else { return };
         let [x0, y0, x1, y1] = slide.rect;
         let (width, height) = (x1 - x0, y1 - y0);
-        if slide.old.len() != width * height { return; }
-        copy(&mut slide.new, &self.fb, w, slide.rect);
-        slide.mixed = true;
+        if slide.old.len() != width * height || slide.new.len() != width * height { return; }
         let smooth = |v: f32| { let v = v.clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) };
         let left = (1.0 - t).powi(4);
         let (nx, ny) = ((slide.shift.0 * left).round() as isize, (slide.shift.1 * left).round() as isize);
         let (ox, oy) = ((-0.6 * slide.shift.0 * t * t).round() as isize, (-0.6 * slide.shift.1 * t * t).round() as isize);
         let gone = 1.0 - smooth(t / 0.36);
         let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
-        let mut base = vec![self.bg; width];
+        slide.base.resize(width, self.bg);
+        let base = &mut slide.base;
+        let old_weight = (256.0 * gone) as u32;
+        // Ligne du petit fond déjà agrandie : elle sert pour `BACK` lignes d'écran de suite
+        let mut enlarged = usize::MAX;
         for row in 0..height {
             let y = y0 + row;
             // Dans un panneau, on garde sa couleur (prise sur son bord, où rien n'est écrit) : il ne clignote pas
             if slide.card { base.fill(slide.new[row * width + 3.min(width - 1)]); }
-            else if self.back.len() == bw * bh { enlarge_from(&mut base, &self.back[(y / BACK).min(bh - 1) * bw..][..bw], x0); }
+            else if self.back.len() == bw * bh {
+                let line = (y / BACK).min(bh - 1);
+                if line != enlarged { enlarged = line; enlarge_from(base, &self.back[line * bw..][..bw], x0); }
+            }
             // Poids sur 256 : l'ancienne page posée sur le fond, puis la nouvelle par-dessus
             let new_weight = (256.0 * smooth((t - 0.12 - 0.18 * row as f32 / height as f32) / 0.55)) as u32;
-            let old_weight = (256.0 * gone) as u32;
             let out = &mut self.fb[y * w + x0..][..width];
-            out.copy_from_slice(&base);
+            out.copy_from_slice(base);
             // Partie de la ligne où une page déplacée tombe encore dans la zone
             let span = |dx: isize, dy: isize| -> Option<(usize, std::ops::Range<usize>)> {
                 let from = row as isize - dy;
@@ -152,10 +174,10 @@ impl Renderer {
                 Some(if dx >= 0 { (dx as usize, at..at + width - dx as usize) } else { (0, at + (-dx) as usize..at + width) })
             };
             if old_weight > 0 {
-                if let Some((at, from)) = span(ox, oy) { for (o, &p) in out[at..].iter_mut().zip(&slide.old[from]) { *o = blend(*o, p, old_weight); } }
+                if let Some((at, from)) = span(ox, oy) { blend_line(&mut out[at..], &slide.old[from], old_weight); }
             }
             if new_weight > 0 {
-                if let Some((at, from)) = span(nx, ny) { for (o, &p) in out[at..].iter_mut().zip(&slide.new[from]) { *o = blend(*o, p, new_weight); } }
+                if let Some((at, from)) = span(nx, ny) { blend_line(&mut out[at..], &slide.new[from], new_weight); }
             }
         }
     }
@@ -302,6 +324,35 @@ fn blend(under: u32, over: u32, weight: u32) -> u32 {
     let rb = ((under & 0xff00ff) * rest + (over & 0xff00ff) * weight) >> 8;
     let g = ((under & 0x00ff00) * rest + (over & 0x00ff00) * weight) >> 8;
     (rb & 0xff00ff) | (g & 0x00ff00)
+}
+
+/// `blend` sur toute une ligne, quatre pixels à la fois : même résultat au bit près
+fn blend_line(under: &mut [u32], over: &[u32], weight: u32) {
+    let n = under.len().min(over.len());
+    let (under, over) = (&mut under[..n], &over[..n]);
+    if weight >= 256 { under.copy_from_slice(over); return; }
+    let mut done = 0;
+    #[cfg(target_arch = "x86_64")]
+    // SSE2 fait partie de tout processeur 64 bits ; chaque accès reste dans les deux tranches
+    unsafe {
+        use std::arch::x86_64::*;
+        let zero = _mm_setzero_si128();
+        let (keep, take) = (_mm_set1_epi16((256 - weight) as i16), _mm_set1_epi16(weight as i16));
+        // Sans l'octet de poids fort, comme `blend`
+        let rgb = _mm_set1_epi32(0x00ff_ffff);
+        // Deux couleurs sur 8 bits par canal : 255 × 256 tient dans 16 bits
+        let mix = |a: __m128i, b: __m128i| _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(a, keep), _mm_mullo_epi16(b, take)), 8);
+        while done + 4 <= n {
+            let at = under.as_mut_ptr().add(done) as *mut __m128i;
+            let a = _mm_loadu_si128(at);
+            let b = _mm_loadu_si128(over.as_ptr().add(done) as *const __m128i);
+            let low = mix(_mm_unpacklo_epi8(a, zero), _mm_unpacklo_epi8(b, zero));
+            let high = mix(_mm_unpackhi_epi8(a, zero), _mm_unpackhi_epi8(b, zero));
+            _mm_storeu_si128(at, _mm_and_si128(_mm_packus_epi16(low, high), rgb));
+            done += 4;
+        }
+    }
+    for (o, &p) in under[done..].iter_mut().zip(&over[done..]) { *o = blend(*o, p, weight); }
 }
 
 // Arrondis sans appel à la bibliothèque mathématique, plus rapides
@@ -536,6 +587,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blend_line_matches_blend() {
+        let colors = |seed: u32| (0..23u32).map(move |i| (i + seed).wrapping_mul(0x9e37_79b9));
+        let mut over: Vec<u32> = colors(7).collect();
+        over[0] = 0xffff_ffff;
+        for weight in 0..=256 {
+            let mut under: Vec<u32> = colors(1).collect();
+            under[0] = 0x00ff_ffff;
+            let expected: Vec<u32> = under.iter().zip(&over).map(|(&a, &b)| if weight == 256 { b } else { blend(a, b, weight) }).collect();
+            blend_line(&mut under, &over, weight);
+            assert_eq!(under, expected, "poids {weight}");
+        }
+    }
+
+    #[test]
     fn slide_leaves_nothing_behind() {
         let (w, h) = (64, 48);
         let mut r = Renderer::default();
@@ -543,19 +608,22 @@ mod tests {
         r.fb = vec![0x10_10_10; w * h];
         let t0 = Instant::now();
         // une page entière, puis un sous-menu plus petit cliqué en plein passage
-        r.slide([0, 8, 64, 48], (8.0, 0.0), false);
+        let all = [[0, 0, w, h]];
+        r.slide([0, 8, 64, 48], (8.0, 0.0), false, t0);
         r.fb.fill(0x80_80_80);
-        assert_eq!(r.compose(t0), Some([0, 8, 64, 48]));
-        r.restore();
-        assert!(r.fb.iter().all(|&p| p == 0x80_80_80));
-        r.slide([8, 16, 40, 40], (0.0, 8.0), true);
+        assert_eq!(r.compose(t0, &all), Some([0, 8, 64, 48]));
+        r.slide([8, 16, 40, 40], (0.0, 8.0), true, t0);
         r.fb.fill(0xc0_c0_c0);
         for ms in [0, 100, 200] {
-            assert_eq!(r.compose(t0 + std::time::Duration::from_millis(ms)), Some([0, 8, 64, 48]));
-            r.restore();
-            assert!(r.fb.iter().all(|&p| p == 0xc0_c0_c0));
+            // la page est redessinée au début, puis plus : la copie de côté suffit
+            let changed: &[[usize; 4]] = if ms == 0 { &all } else { &[] };
+            assert_eq!(r.compose(t0 + std::time::Duration::from_millis(ms), changed), Some([0, 8, 64, 48]));
         }
-        assert_eq!(r.compose(t0 + std::time::Duration::from_secs(1)), Some([0, 8, 64, 48]));
+        // un morceau redessiné en plein passage est pris en compte
+        for y in 20..24 { r.fb[y * w + 10..y * w + 14].fill(0x20_20_20); }
+        r.compose(t0 + std::time::Duration::from_millis(250), &[[10, 20, 14, 24]]);
+        assert_eq!(r.compose(t0 + std::time::Duration::from_secs(1), &[]), Some([0, 8, 64, 48]));
+        for y in 20..24 { assert_eq!(r.fb[y * w + 10..y * w + 14], [0x20_20_20; 4]); r.fb[y * w + 10..y * w + 14].fill(0xc0_c0_c0); }
         assert!(!r.sliding() && r.fb.iter().all(|&p| p == 0xc0_c0_c0));
     }
 

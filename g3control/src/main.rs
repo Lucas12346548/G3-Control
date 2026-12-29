@@ -151,10 +151,11 @@ impl Gui {
         if let Some((zone, shift, card)) = view.slide.take() {
             let k = out.pixels_per_point;
             let px = |v: f32| (v * k).round().max(0.0) as usize;
-            self.renderer.slide([px(zone.min.x), px(zone.min.y), px(zone.max.x), px(zone.max.y)], (shift.x * k, shift.y * k), card);
+            self.renderer.slide([px(zone.min.x), px(zone.min.y), px(zone.max.x), px(zone.max.y)], (shift.x * k, shift.y * k), card, Instant::now());
         }
         let mut changed = self.renderer.paint(&prims, out.pixels_per_point, size.width as usize, size.height as usize, background);
-        changed.extend(self.renderer.compose(Instant::now()));
+        let mixed = self.renderer.compose(Instant::now(), &changed);
+        changed.extend(mixed);
         self.renderer.free_textures(&out.textures_delta);
         // Le menu prend la hauteur de son contenu avant d'être montré
         if let Some(at) = self.menu {
@@ -173,7 +174,6 @@ impl Gui {
         if !self.shown { self.shown = true; self.window.set_visible(true); if is_menu { self.window.focus_window(); } self.present(all); }
         else if !ours { self.present(all); }
         else { for area in changed { self.present(area); } }
-        self.renderer.restore();
         if self.renderer.sliding() { self.schedule(FRAME); }
         if let Some(v) = out.viewport_output.get(&egui::ViewportId::ROOT) {
             if v.repaint_delay < Duration::from_secs(3600) { self.schedule(v.repaint_delay); }
