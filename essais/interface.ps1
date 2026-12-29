@@ -1,5 +1,5 @@
 # Mémoire et processeur sur un vrai Windows, fenêtre ouverte sur chaque page puis fermée :
-# version 3.8 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
+# version 3.9 contre celle du dépôt, puis la fenêtre des nouveautés. Sans table branchée.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Write-Host "résolution inchangée : $_" }
@@ -18,6 +18,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr v, uint f);
     public struct RECT { public int Left, Top, Right, Bottom; }
     public struct POINT { public int X, Y; }
     public static string Title(IntPtr h) { var s = new StringBuilder(128); GetWindowText(h, s, 128); return s.ToString(); }
@@ -60,6 +61,34 @@ function Photo($nom) {
     Write-Host "IMAGE $nom $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/$nom.jpg")))"
     $g.Dispose(); $image.Dispose(); $petit.Dispose()
 }
+# Processeur dépensé à chaque changement de page, animation comprise
+function Changer($nom) {
+    $script:p.Refresh(); $cpu = $script:p.TotalProcessorTime.TotalSeconds
+    foreach ($i in 1..6) { foreach ($x in 440, 540, 630, 725, 325) { Clic $x 28 } }
+    $script:p.Refresh()
+    Write-Host ("RESULTAT {0} : {1:N1} ms de processeur par changement de page" -f $nom, (($script:p.TotalProcessorTime.TotalSeconds - $cpu) * 1000 / 30))
+}
+# Photos prises pendant le passage d'une page à l'autre, avec leur retard sur le clic
+function Rafale($nom, $x) {
+    $h = [W]::Main($script:p.Id); [void][W]::SetForegroundWindow($h)
+    $r = New-Object W+RECT; [void][W]::GetClientRect($h, [ref]$r)
+    $pt = New-Object W+POINT; [void][W]::ClientToScreen($h, [ref]$pt)
+    [void][W]::SetCursorPos($pt.X + $x, $pt.Y + 28); Start-Sleep -Milliseconds 400
+    $taille = New-Object System.Drawing.Size $r.Right, $r.Bottom
+    $images = 1..6 | ForEach-Object { New-Object System.Drawing.Bitmap $r.Right, $r.Bottom }
+    $dessins = $images | ForEach-Object { [System.Drawing.Graphics]::FromImage($_) }
+    $retards = @()
+    [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    $montre = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($i in 0..5) { $retards += $montre.ElapsedMilliseconds; $dessins[$i].CopyFromScreen($pt.X, $pt.Y, 0, 0, $taille); Start-Sleep -Milliseconds 25 }
+    foreach ($i in 0..5) {
+        $petit = New-Object System.Drawing.Bitmap $images[$i], ([int]($r.Right * 0.4)), ([int]($r.Bottom * 0.4))
+        $petit.Save("$PWD/$nom-$i.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        Write-Host "IMAGE $nom-$i-$($retards[$i])ms $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/$nom-$i.jpg")))"
+        $dessins[$i].Dispose(); $images[$i].Dispose(); $petit.Dispose()
+    }
+    [void][W]::SetCursorPos(1590, 890); Start-Sleep 1
+}
 function Fermer { [void][W]::PostMessage([W]::Main($script:p.Id), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
 function Preparer($reglages) {
     $d = "$env:APPDATA\g3control"
@@ -74,6 +103,8 @@ function Autre-Fenetre {
     return $n
 }
 
+# Un serveur d'essai coupe les animations de Windows : on les rallume, comme sur un PC
+[void][W]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
 foreach ($version in 'ancien', 'nouveau') {
     $exe = (Resolve-Path "$version/g3control.exe").Path
     $nom = @{ ancien = 'ancienne'; nouveau = 'nouvelle' }[$version]
@@ -91,6 +122,9 @@ foreach ($version in 'ancien', 'nouveau') {
     $n = Autre-Fenetre
     Mesurer "$nom, fenêtre ouverte mais pas active"
     Stop-Process -Id $n.Id -Force; [void][W]::SetForegroundWindow([W]::Main($p.Id)); Start-Sleep 2
+    Changer $nom
+    Rafale "$nom-vers-soundboard" 440
+    Rafale "$nom-vers-mixage" 325
     if ($version -eq 'nouveau') {
         foreach ($page in @(@('Soundboard', 440), @('RGB', 540), @('Profils', 630), @('Réglages', 725), @('Mixage', 325))) {
             Clic $page[1] 28

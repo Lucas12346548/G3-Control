@@ -1,6 +1,6 @@
 //! Les effets : petites animations, halos et fond de la fenêtre.
-//! Règle : seul le petit élément touché bouge (interrupteur, onglet, survol). Aucune page ni aucun bloc ne glisse,
-//! car redessiner toute la fenêtre plusieurs fois de suite coûte du processeur.
+//! Règle : seul le petit élément touché bouge (interrupteur, onglet, survol). Les pages, elles, ne sont jamais
+//! recalculées pour s'animer : le dessin mélange deux images toutes faites (voir `Renderer::slide`).
 use super::*;
 use std::cell::Cell;
 
@@ -8,9 +8,27 @@ thread_local! {
     static MOTION: Cell<bool> = Cell::new(false);
     static CALM: Cell<bool> = Cell::new(false);
     static BACK: std::cell::RefCell<Vec<Shape>> = Default::default();
+    static ZONES: Cell<Zones> = Cell::new([None; 2]);
 }
 /// Début d'une image : animations permises ou non
-pub fn begin(motion: bool) { MOTION.with(|m| m.set(motion)); CALM.with(|c| c.set(false)); }
+pub fn begin(motion: bool) { MOTION.with(|m| m.set(motion)); CALM.with(|c| c.set(false)); ZONES.with(|z| z.set([None; 2])); }
+
+/// Ce qui est montré dans une zone : son numéro, sa place, et le chemin que fait le contenu suivant pour arriver
+#[derive(Clone, Copy)]
+pub struct Zone { pub index: usize, pub rect: Rect, pub shift: Vec2 }
+/// La page (0), puis la partie qui change à l'intérieur d'une page (1)
+pub type Zones = [Option<Zone>; 2];
+pub fn zone(level: usize, index: usize, rect: Rect, shift: Vec2) { ZONES.with(|z| { let mut all = z.get(); all[level] = Some(Zone { index, rect, shift }); z.set(all); }); }
+pub fn zones() -> Zones { ZONES.with(Cell::get) }
+/// Le passage à montrer quand le contenu d'une zone a changé. La page passe avant ce qu'elle contient.
+pub fn change(before: &Zones, now: &Zones) -> Option<(Rect, Vec2, bool)> {
+    for level in 0..2 {
+        if let (Some(a), Some(b)) = (before[level], now[level]) {
+            if a.index != b.index { return Some((b.rect, if b.index > a.index { b.shift } else { -b.shift }, level == 1)); }
+        }
+    }
+    None
+}
 /// Une image sans aucun effet, pour le menu près de l'horloge
 pub fn calm() { begin(false); CALM.with(|c| c.set(true)); }
 

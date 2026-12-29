@@ -244,6 +244,7 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
     let middle = Rect::from_min_max(pos2(x, tabs.bottom() + 10.0), pos2(body.right(), light.top() - 10.0));
     {
         card(ui.painter(), middle);
+        fx::zone(1, view.tab, middle.shrink(2.0), vec2(36.0, 0.0));
             area(ui, middle.shrink2(vec2(10.0, 10.0)), "light-tab", |ui| {
             egui::ScrollArea::vertical().id_source(("tab", view.tab)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 4.0);

@@ -17,6 +17,14 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.10
+### Interface
+- **Nouvelles animations de page** : l'ancienne page s'efface en glissant, la nouvelle arrive du côté de l'onglet et apparaît du haut vers le bas.
+- **Menu du haut** : la pastille blanche s'étire vers l'onglet choisi.
+- **Sous-menus** : les Réglages, les onglets RGB et la présentation du logiciel ont la même transition.
+### Performances
+- **Animations légères** : elles mélangent deux images déjà dessinées, quatre pixels à la fois, sans recalculer la page.
+
 ## Version 3.9
 ### Améliorations
 - **Câble virtuel à jour** : G3 lit le site de VB-Audio et prend la dernière version tout seul.
