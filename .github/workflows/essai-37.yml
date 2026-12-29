@@ -1,0 +1,58 @@
+# Essai avant publication : tous les tests sur un vrai Windows, avec une carte son virtuelle.
+name: Essai 3.7
+
+on:
+  push:
+    branches: [essai-37]
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler les tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 jq
+          rustup target add x86_64-pc-windows-gnu
+          cd g3control
+          exe=$(CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo test --no-run --release --bin g3control --target x86_64-pc-windows-gnu --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable')
+          mkdir ../sortie && cp "$exe" ../sortie/tests.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests
+          path: sortie
+
+  essayer:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: .
+      - name: Tous les tests, puis ceux qui demandent un vrai Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tests.exe | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'tests en échec' }
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          curl.exe -sS -L --fail -o cable.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
+          Expand-Archive cable.zip cable -Force
+          foreach ($f in Get-ChildItem cable -Recurse -Include *.cat, *.sys) {
+            $cert = (Get-AuthenticodeSignature $f.FullName).SignerCertificate
+            if ($cert) { $m = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $m.Open('ReadWrite'); $m.Add($cert); $m.Close() }
+          }
+          $s = Get-AuthenticodeSignature cable/VBCABLE_Setup_x64.exe
+          Write-Host "signature du programme VB-CABLE : $($s.Status) $($s.SignerCertificate.Subject)"
+          $p = Start-Process (Resolve-Path cable/VBCABLE_Setup_x64.exe) -ArgumentList '-i', '-h' -WorkingDirectory cable -PassThru
+          if (-not $p.WaitForExit(150000)) { throw 'installation du câble sans réponse' }
+          Restart-Service audiosrv -Force
+          Start-Sleep 10
+          ./tests.exe --ignored --nocapture --test-threads=1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'tests Windows en échec' }
