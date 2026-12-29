@@ -2,9 +2,33 @@
 //! L'écran est découpé en tuiles : seules les tuiles dont le contenu a changé sont redessinées.
 use egui::epaint::{ClippedPrimitive, ImageData, Primitive, Vertex};
 use egui::{Color32, ColorImage, TextureId, TexturesDelta};
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::{Arc, Mutex}, time::Instant};
 
 const TILE: i32 = 64;
+/// Hauteur d'une bande de l'écran confiée à un cœur du processeur
+const BAND: usize = 2 * TILE as usize;
+/// À partir de cette surface redessinée, en pixels, plusieurs cœurs se partagent le travail.
+/// En dessous, les réveiller coûterait plus que le dessin.
+const SHARED: usize = 1_200_000;
+
+/// Découpe `lines` (des lignes de `width` pixels) en bandes, que plusieurs cœurs se partagent.
+/// `job` reçoit le numéro de la première ligne de sa bande et la bande.
+fn bands(lines: &mut [u32], width: usize, pixels: usize, job: impl Fn(usize, &mut [u32]) + Sync) {
+    let cores = if pixels < SHARED { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(4) };
+    if cores == 1 { return job(0, lines); }
+    let queue = Mutex::new(lines.chunks_mut(width * BAND).enumerate());
+    let work = || loop {
+        // Le verrou est rendu avant de dessiner
+        let next = queue.lock().unwrap().next();
+        let Some((i, band)) = next else { break };
+        job(i * BAND, band);
+    };
+    std::thread::scope(|s| {
+        // Un fil refusé par Windows : les autres font sa part
+        for _ in 1..cores { let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn_scoped(s, work); }
+        work();
+    });
+}
 /// Le fond est gardé 4 fois plus petit en largeur et en hauteur (16 fois moins de mémoire).
 /// Ses dégradés sont si doux que l'agrandissement ne se voit pas.
 const BACK: usize = 4;
@@ -43,8 +67,6 @@ struct Slide {
     /// La page qui s'en va, puis la nouvelle : pendant le passage, `fb` montre leur mélange
     old: Vec<u32>,
     new: Vec<u32>,
-    /// Une ligne de fond, réutilisée d'une image à l'autre
-    base: Vec<u32>,
 }
 
 impl Renderer {
@@ -93,7 +115,7 @@ impl Renderer {
         let mut old = Vec::new();
         copy(&mut old, &self.fb, w, [x0, y0, x1, y1]);
         self.restore();
-        self.slide = Some(Slide { rect: [x0, y0, x1, y1], shift, card, start: None, old, new: Vec::new(), base: Vec::new() });
+        self.slide = Some(Slide { rect: [x0, y0, x1, y1], shift, card, start: None, old, new: Vec::new() });
     }
 
     /// Après `paint`, avec les zones qu'il vient de redessiner : écrit le mélange dans l'image
@@ -149,37 +171,40 @@ impl Renderer {
         let (ox, oy) = ((-0.6 * slide.shift.0 * t * t).round() as isize, (-0.6 * slide.shift.1 * t * t).round() as isize);
         let gone = 1.0 - smooth(t / 0.36);
         let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
-        slide.base.resize(width, self.bg);
-        let base = &mut slide.base;
         let old_weight = (256.0 * gone) as u32;
-        // Ligne du petit fond déjà agrandie : elle sert pour `BACK` lignes d'écran de suite
-        let mut enlarged = usize::MAX;
-        for row in 0..height {
-            let y = y0 + row;
-            // Dans un panneau, on garde sa couleur (prise sur son bord, où rien n'est écrit) : il ne clignote pas
-            if slide.card { base.fill(slide.new[row * width + 3.min(width - 1)]); }
-            else if self.back.len() == bw * bh {
-                let line = (y / BACK).min(bh - 1);
-                if line != enlarged { enlarged = line; enlarge_from(base, &self.back[line * bw..][..bw], x0); }
+        let (back, bg) = (&self.back, self.bg);
+        let (card, before, after) = (slide.card, &slide.old, &slide.new);
+        bands(&mut self.fb[y0 * w..y1 * w], w, width * height, |first, lines| {
+            let mut base = vec![bg; width];
+            // Ligne du petit fond déjà agrandie : elle sert pour `BACK` lignes d'écran de suite
+            let mut enlarged = usize::MAX;
+            for (row, screen) in (first..).zip(lines.chunks_exact_mut(w)) {
+                let y = y0 + row;
+                // Dans un panneau, on garde sa couleur (prise sur son bord, où rien n'est écrit) : il ne clignote pas
+                if card { base.fill(after[row * width + 3.min(width - 1)]); }
+                else if back.len() == bw * bh {
+                    let line = (y / BACK).min(bh - 1);
+                    if line != enlarged { enlarged = line; enlarge_from(&mut base, &back[line * bw..][..bw], x0); }
+                }
+                // Poids sur 256 : l'ancienne page posée sur le fond, puis la nouvelle par-dessus
+                let new_weight = (256.0 * smooth((t - 0.12 - 0.18 * row as f32 / height as f32) / 0.55)) as u32;
+                let out = &mut screen[x0..][..width];
+                out.copy_from_slice(&base);
+                // Partie de la ligne où une page déplacée tombe encore dans la zone
+                let span = |dx: isize, dy: isize| -> Option<(usize, std::ops::Range<usize>)> {
+                    let from = row as isize - dy;
+                    if from < 0 || from >= height as isize || dx.unsigned_abs() >= width { return None; }
+                    let at = from as usize * width;
+                    Some(if dx >= 0 { (dx as usize, at..at + width - dx as usize) } else { (0, at + (-dx) as usize..at + width) })
+                };
+                if old_weight > 0 {
+                    if let Some((at, from)) = span(ox, oy) { blend_line(&mut out[at..], &before[from], old_weight); }
+                }
+                if new_weight > 0 {
+                    if let Some((at, from)) = span(nx, ny) { blend_line(&mut out[at..], &after[from], new_weight); }
+                }
             }
-            // Poids sur 256 : l'ancienne page posée sur le fond, puis la nouvelle par-dessus
-            let new_weight = (256.0 * smooth((t - 0.12 - 0.18 * row as f32 / height as f32) / 0.55)) as u32;
-            let out = &mut self.fb[y * w + x0..][..width];
-            out.copy_from_slice(base);
-            // Partie de la ligne où une page déplacée tombe encore dans la zone
-            let span = |dx: isize, dy: isize| -> Option<(usize, std::ops::Range<usize>)> {
-                let from = row as isize - dy;
-                if from < 0 || from >= height as isize || dx.unsigned_abs() >= width { return None; }
-                let at = from as usize * width;
-                Some(if dx >= 0 { (dx as usize, at..at + width - dx as usize) } else { (0, at + (-dx) as usize..at + width) })
-            };
-            if old_weight > 0 {
-                if let Some((at, from)) = span(ox, oy) { blend_line(&mut out[at..], &slide.old[from], old_weight); }
-            }
-            if new_weight > 0 {
-                if let Some((at, from)) = span(nx, ny) { blend_line(&mut out[at..], &slide.new[from], new_weight); }
-            }
-        }
+        });
     }
 
     /// Prépare le fond. Rien n'est recalculé tant que la taille et les couleurs sont les mêmes.
@@ -209,7 +234,7 @@ impl Renderer {
             let Some(texture) = self.textures.get(&mesh.texture_id) else { continue };
             for t in mesh.indices.chunks_exact(3) {
                 let v = [&mesh.vertices[t[0] as usize], &mesh.vertices[t[1] as usize], &mesh.vertices[t[2] as usize]];
-                if let Some(area) = bounds(v, ppp, clip) { triangle(&mut self.back, bw, texture, v, ppp, area); }
+                if let Some(area) = bounds(v, ppp, clip) { triangle(&mut self.back, 0, bw, texture, v, ppp, area); }
             }
         }
         self.stale = true;
@@ -259,14 +284,10 @@ impl Renderer {
         std::mem::swap(&mut self.old, &mut self.new);
         self.stale = false;
         let mut changed: Vec<[usize; 4]> = Vec::new();
+        let mut pixels = 0;
         for (i, _) in dirty.iter().enumerate().filter(|d| *d.1) {
-            let (x0, y0) = ((i as i32 % cols) * TILE, (i as i32 / cols) * TILE);
-            let tile = [x0 as usize, y0 as usize, ((x0 + TILE) as usize).min(w), ((y0 + TILE) as usize).min(h)];
-            let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
-            for y in tile[1]..tile[3] {
-                let line = &mut self.fb[y * w + tile[0]..y * w + tile[2]];
-                if self.back.len() == bw * bh { enlarge(line, &self.back[(y / BACK).min(bh - 1) * bw..][..bw], tile[0] / BACK); } else { line.fill(bg); }
-            }
+            let tile = tile_at(i, cols, w, h);
+            pixels += (tile[2] - tile[0]) * (tile[3] - tile[1]);
             // Les tuiles voisines d'une même ligne sont recopiées d'un seul coup
             match changed.last_mut() {
                 Some(last) if last[1] == tile[1] && last[2] == tile[0] => last[2] = tile[2],
@@ -275,30 +296,53 @@ impl Renderer {
         }
         if changed.is_empty() { return changed; }
         // 2e passage : dessin, limité aux tuiles modifiées
-        for p in prims {
-            let Primitive::Mesh(mesh) = &p.primitive else { continue };
-            let Some(clip) = clip_pixels(p, ppp, w, h) else { continue };
-            let Some(texture) = self.textures.get(&mesh.texture_id) else { continue };
-            for t in mesh.indices.chunks_exact(3) {
-                let v = [&mesh.vertices[t[0] as usize], &mesh.vertices[t[1] as usize], &mesh.vertices[t[2] as usize]];
-                let Some(area) = bounds(v, ppp, clip) else { continue };
-                // Les tuiles à refaire qui se suivent sont tracées d'un seul coup : le triangle n'est préparé qu'une fois
-                let (first, last) = (area[0] / TILE, (area[2] - 1) / TILE);
-                let (top, bottom) = (area[1] / TILE, (area[3] - 1) / TILE);
-                let row = |ty: i32| &dirty[(ty * cols + first) as usize..=(ty * cols + last) as usize];
-                if (top..=bottom).all(|ty| row(ty).iter().all(|d| *d)) { triangle(&mut self.fb, w, texture, v, ppp, area); continue; }
-                for ty in top..=bottom {
-                    let mut tx = first;
-                    for run in row(ty).chunk_by(|a, b| a == b) {
-                        let end = tx + run.len() as i32;
-                        if run[0] { triangle(&mut self.fb, w, texture, v, ppp, [area[0].max(tx * TILE), area[1].max(ty * TILE), area[2].min(end * TILE), area[3].min((ty + 1) * TILE)]); }
-                        tx = end;
+        let (textures, back) = (&self.textures, &self.back);
+        let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
+        bands(&mut self.fb, w, pixels, |start, fb| {
+            let end = start + fb.len() / w;
+            // D'abord le fond des tuiles à refaire
+            for i in (start / TILE as usize) * cols as usize..(end.div_ceil(TILE as usize)) * cols as usize {
+                if !dirty[i] { continue; }
+                let tile = tile_at(i, cols, w, h);
+                for y in tile[1]..tile[3] {
+                    let line = &mut fb[(y - start) * w..][tile[0]..tile[2]];
+                    if back.len() == bw * bh { enlarge(line, &back[(y / BACK).min(bh - 1) * bw..][..bw], tile[0] / BACK); } else { line.fill(bg); }
+                }
+            }
+            for p in prims {
+                let Primitive::Mesh(mesh) = &p.primitive else { continue };
+                let Some(mut clip) = clip_pixels(p, ppp, w, h) else { continue };
+                (clip[1], clip[3]) = (clip[1].max(start as i32), clip[3].min(end as i32));
+                if clip[1] >= clip[3] { continue; }
+                let Some(texture) = textures.get(&mesh.texture_id) else { continue };
+                for t in mesh.indices.chunks_exact(3) {
+                    let v = [&mesh.vertices[t[0] as usize], &mesh.vertices[t[1] as usize], &mesh.vertices[t[2] as usize]];
+                    let Some(area) = bounds(v, ppp, clip) else { continue };
+                    // Les tuiles à refaire qui se suivent sont tracées d'un seul coup : le triangle n'est préparé qu'une fois
+                    let (first, last) = (area[0] / TILE, (area[2] - 1) / TILE);
+                    let (top, bottom) = (area[1] / TILE, (area[3] - 1) / TILE);
+                    let row = |ty: i32| &dirty[(ty * cols + first) as usize..=(ty * cols + last) as usize];
+                    let mut draw = |area| triangle(fb, start as i32, w, texture, v, ppp, area);
+                    if (top..=bottom).all(|ty| row(ty).iter().all(|d| *d)) { draw(area); continue; }
+                    for ty in top..=bottom {
+                        let mut tx = first;
+                        for run in row(ty).chunk_by(|a, b| a == b) {
+                            let end = tx + run.len() as i32;
+                            if run[0] { draw([area[0].max(tx * TILE), area[1].max(ty * TILE), area[2].min(end * TILE), area[3].min((ty + 1) * TILE)]); }
+                            tx = end;
+                        }
                     }
                 }
             }
-        }
+        });
         changed
     }
+}
+
+/// Rectangle [x0, y0, x1, y1] de la tuile `i`
+fn tile_at(i: usize, cols: i32, w: usize, h: usize) -> [usize; 4] {
+    let (x0, y0) = ((i as i32 % cols) * TILE, (i as i32 / cols) * TILE);
+    [x0 as usize, y0 as usize, ((x0 + TILE) as usize).min(w), ((y0 + TILE) as usize).min(h)]
 }
 
 /// Une ligne du fond agrandie : chaque pixel gardé en couvre `BACK`. `from` est le premier pixel gardé.
@@ -448,7 +492,8 @@ impl Edge {
 }
 
 /// Un triangle, ligne par ligne, en virgule fixe (1/16 de pixel)
-fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3], ppp: f32, clip: [i32; 4]) {
+/// `fb` commence à la ligne `origin` de l'écran
+fn triangle(fb: &mut [u32], origin: i32, width: usize, texture: &Texture, mut v: [&Vertex; 3], ppp: f32, clip: [i32; 4]) {
     let fix = |q: &Vertex| (down(q.pos.x * ppp * 16.0 + 0.5) as i64, down(q.pos.y * ppp * 16.0 + 0.5) as i64);
     let (a, mut b, mut c) = (fix(v[0]), fix(v[1]), fix(v[2]));
     let mut area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
@@ -482,7 +527,8 @@ fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3]
             e.down();
         }
         if lo > hi { continue; }
-        let line = &mut fb[py as usize * width + lo as usize..py as usize * width + hi as usize + 1];
+        let at = (py - origin) as usize * width;
+        let line = &mut fb[at + lo as usize..at + hi as usize + 1];
         if same_uv && same_color {
             let s = tint(flat_color, flat_texel);
             if s[3] == 255 { line.fill((s[0] << 16) | (s[1] << 8) | s[2]); }

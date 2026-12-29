@@ -17,6 +17,21 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.11
+
+### Interface
+
+- **Toutes les tailles d'écran** : la fenêtre peut devenir toute petite ou remplir un écran 8K, tout rétrécit ou grandit avec elle.
+- **Plus de texte coupé** : un texte trop long pour sa place s'écrit un peu plus petit.
+- **Écrans très larges ou très hauts** : la page garde de bonnes proportions et reste au milieu.
+- **Taille d'ouverture** : la fenêtre s'ouvre à une taille adaptée à ton écran, au milieu.
+- **Menu près de l'horloge** : sur un petit écran, il rétrécit pour tenir entier.
+
+### Performances
+
+- **Grands écrans** : le dessin se partage entre plusieurs cœurs du processeur (mesuré en 4K sur 2 cœurs : environ deux fois plus rapide qu'avec un seul).
+- **Lettres en 4K et 8K** : elles ont plus de place en mémoire et ne sont plus redessinées en boucle.
+
 ## Version 3.10
 ### Interface
 - **Nouvelles animations de page** : l'ancienne page s'efface en glissant, la nouvelle arrive du côté de l'onglet et apparaît du haut vers le bas.

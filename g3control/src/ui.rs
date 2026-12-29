@@ -55,12 +55,12 @@ pub struct View {
     /// Pad dont on règle le son dans la page Soundboard
     sel: usize,
     /// Page RGB : onglet, zone choisie, vue du dessus, et boutons Mute retournés dans l'aperçu
-    tab: usize,
+    pub tab: usize,
     focus: usize,
     top: bool,
     flip: [bool; 4],
     /// Catégorie de la page Réglages
-    section: usize,
+    pub section: usize,
     /// Windows a coupé les animations
     pub still: bool,
     /// Fenêtre des nouveautés ou historique, quand elle est ouverte
@@ -106,8 +106,37 @@ impl Assets {
     }
 }
 
+/// La disposition est dessinée pour 1040 × 640 et tient entière jusqu'à 920 × 600 : dans une fenêtre
+/// plus petite tout rétrécit, dans une plus grande tout grandit. Tailles en points de Windows.
+pub fn zoom(width: f32, height: f32) -> f32 {
+    let small = (width / 920.0).min(height / 600.0);
+    let large = (width / 1040.0).min(height / 640.0);
+    let zoom = if small < 1.0 { small } else if large > 1.0 { 1.0 + (large - 1.0) * 0.75 } else { 1.0 };
+    // Par paliers : les lettres ne sont pas redessinées à chaque pixel quand on étire la fenêtre
+    (zoom.clamp(0.5, 3.0) * 40.0 + 0.001).floor() / 40.0
+}
+
+/// Côté de la réserve où egui range les lettres déjà dessinées. Sur un très grand écran les lettres
+/// sont grandes : trop petite, la réserve serait refaite à chaque image.
+pub fn atlas(pixels_per_point: f32) -> usize { if pixels_per_point > 7.0 { 4096 } else if pixels_per_point > 3.5 { 2048 } else { 1024 } }
+
+/// Sur un écran très large ou très haut, la page garde des proportions agréables et reste au milieu
+pub fn framed(body: Rect) -> Rect {
+    let size = vec2(body.width().min((body.height() * 2.2).max(1040.0)), body.height().min(body.width().max(660.0)));
+    Rect::from_min_size(body.min + ((body.size() - size) / 2.0).floor(), size)
+}
+
+/// Lettre réduite quand le texte ne tient pas, plutôt que de le couper. Taille entière :
+/// chaque taille différente garde une police de plus en mémoire.
+fn fitted(ui: &Ui, text: &str, size: f32, room: f32) -> f32 {
+    let wide = text_width(ui, text, size);
+    if wide <= room { size } else { (size * room / wide).floor().max(10.0) }
+}
+
 /// Une seule police : celle qui est vraiment affichée
 pub fn setup(ctx: &egui::Context) {
+    // Le zoom suit la taille de la fenêtre : Ctrl + et Ctrl - ne le changent pas
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut fonts = egui::FontDefinitions::empty();
     fonts.font_data.insert("ubuntu".into(), egui::FontData::from_static(include_bytes!("../assets/Ubuntu-Light.ttf")));
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] { fonts.families.insert(family, vec!["ubuntu".into()]); }
@@ -330,12 +359,13 @@ fn content(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, size: f32, color
     match (icon, text.is_empty()) {
         (Some(i), true) => draw_icon(ui.painter(), i, rect.center(), icon_size, color),
         (Some(i), false) => {
+            let size = fitted(ui, text, size, room - icon_size - 6.0);
             let w = text_width(ui, text, size).min(room - icon_size - 6.0);
             let x = rect.center().x - (icon_size + 6.0 + w) / 2.0;
             draw_icon(ui.painter(), i, pos2(x + icon_size / 2.0, rect.center().y), icon_size, color);
             label(ui.painter(), pos2(x + icon_size + 6.0, rect.center().y), Align2::LEFT_CENTER, text, size, color, room - icon_size - 6.0);
         }
-        (None, _) => label(ui.painter(), rect.center(), Align2::CENTER_CENTER, text, size, color, room),
+        (None, _) => label(ui.painter(), rect.center(), Align2::CENTER_CENTER, text, fitted(ui, text, size, room), color, room),
     }
 }
 /// Contour d'un rectangle arrondi, point par point
@@ -721,7 +751,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         if view.page != 2 { assets.table = None; }
         fx::begin(motion);
         let top = Rect::from_min_size(all.min, vec2(all.width(), 56.0));
-        let body = Rect::from_min_max(pos2(all.left() + 16.0, top.bottom() + 10.0), all.max - vec2(16.0, 14.0));
+        let body = framed(Rect::from_min_max(pos2(all.left() + 16.0, top.bottom() + 10.0), all.max - vec2(16.0, 14.0)));
         fx::backdrop(Rect::from_min_max(pos2(all.left(), top.bottom()), all.max));
         let shown = view.page.min(PAGES.len() - 1);
         fx::zone(0, shown, Rect::from_min_max(pos2(all.left(), top.bottom() + 4.0), all.max), vec2(56.0, 0.0));
@@ -746,4 +776,28 @@ fn moved(view: &mut View, assets: &mut Assets, motion: bool) {
     let now = fx::zones();
     view.slide = fx::change(&assets.zones, &now).filter(|_| motion && view.news.is_none());
     assets.zones = now;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_and_frame_follow_the_window() {
+        assert_eq!(zoom(1040.0, 640.0), 1.0);
+        assert_eq!(zoom(920.0, 600.0), 1.0);
+        for (w, h) in [(100.0, 100.0), (520.0, 340.0), (800.0, 560.0), (911.0, 470.0), (1920.0, 1009.0), (3840.0, 2089.0), (7680.0, 4200.0)] {
+            let z = zoom(w, h);
+            assert!((0.5..=3.0).contains(&z), "{w}x{h}: {z}");
+            // Rétréci, le dessin garde toujours la place dont il a besoin
+            if z < 1.0 && z > 0.5 { assert!(w / z >= 919.9 && h / z >= 599.9, "{w}x{h}: {z}"); }
+        }
+        // La taille de départ n'est pas touchée ; un écran très large ou très haut est recentré
+        let normal = Rect::from_min_max(pos2(16.0, 66.0), pos2(1024.0, 626.0));
+        assert_eq!(framed(normal), normal);
+        let wide = framed(Rect::from_min_size(pos2(16.0, 66.0), vec2(2500.0, 600.0)));
+        assert_eq!((wide.width(), wide.height(), wide.center().x), (1320.0, 600.0, 1266.0));
+        let tall = framed(Rect::from_min_size(pos2(16.0, 66.0), vec2(1000.0, 1700.0)));
+        assert_eq!((tall.width(), tall.height()), (1000.0, 1000.0));
+    }
 }
