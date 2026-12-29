@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use windows::core::{w, Interface, IUnknown, GUID, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{*, Endpoints::IAudioEndpointVolume};
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED, STGM_READ};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
 
 unsafe fn enumerator() -> Option<IMMDeviceEnumerator> { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() }
@@ -22,6 +22,16 @@ pub unsafe fn name_of(d: &IMMDevice) -> Option<String> {
     let raw = &value.as_raw().Anonymous.Anonymous;
     if raw.vt != 31 || raw.Anonymous.pwszVal.is_null() { return None; }
     PCWSTR(raw.Anonymous.pwszVal).to_string().ok()
+}
+/// Noms des sorties ou des micros actifs. Seuls les noms sont lus : la bibliothèque audio, elle,
+/// ouvrait chaque appareil pour essayer tous ses formats, ce qui figeait la fenêtre sur les vieux PC.
+pub fn device_names(input: bool) -> Vec<String> {
+    unsafe {
+        // Sans effet si Windows est déjà prêt sur ce fil
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Some(all) = enumerator().and_then(|e| e.EnumAudioEndpoints(if input { eCapture } else { eRender }, DEVICE_STATE_ACTIVE).ok()) else { return Vec::new() };
+        (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).filter_map(|d| name_of(&d)).collect()
+    }
 }
 fn default_device(flow: EDataFlow, role: ERole) -> Option<(HSTRING, String)> {
     unsafe {
@@ -182,4 +192,19 @@ pub fn restore(p: &mut Profile) {
     let other = first_real(&names(true), None);
     let id = find(eCapture, |n| n == p.input).or_else(|| find(eCapture, |n| n == other));
     if let Some(id) = id { if set_default(&id) { p.wired = false; } }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Les noms lus directement sont ceux que la bibliothèque audio retrouve et ouvre
+    #[test]
+    #[ignore]
+    fn cartes_son() {
+        for input in [false, true] {
+            let names = super::device_names(input);
+            println!("{} : {names:?}", if input { "micros" } else { "sorties" });
+            assert!(!names.is_empty(), "aucune carte son sur la machine d'essai");
+            for name in names { assert!(crate::sound::device(&name, input).is_some(), "{name} introuvable"); }
+        }
+    }
 }

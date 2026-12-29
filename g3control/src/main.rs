@@ -221,7 +221,8 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
             let r = if f.extension().map_or(false, |e| e.eq_ignore_ascii_case("json")) {
                 let d = f.parent().unwrap_or(std::path::Path::new("."));
                 read_profile(&f).and_then(|mut p| {
-                    for pad in &mut p.pads { if let Some(s) = &pad.file { pad.file = Some(d.join(s)); } }
+                    p.paths.retain(|_, path| on_disk(path));
+                    for pad in &mut p.pads { pad.file = pad.file.take().filter(|s| !remote(&s.to_string_lossy())).map(|s| d.join(s)); }
                     bundle(&p, &sounds, false)
                 })
             } else { import_file(&f, &sounds) };

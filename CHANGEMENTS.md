@@ -17,6 +17,16 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.7
+### Performances
+- **Page RGB plus rapide** : la table s'affiche environ 3 fois plus vite. Les autres pages s'affichent aussi un peu plus vite.
+- **Moins de mémoire, fenêtre ouverte** : le fond est gardé en petit, ce qui économise environ 2 à 5 Mo selon la taille de l'écran.
+- **Cartes son** : G3 lit seulement leur nom, sans tester tous leurs formats à chaque ouverture.
+- **Démarrer avec Windows** : l'interrupteur répond sans lancer un autre programme.
+### Corrections
+- **Journal** : il ne s'arrête plus quand il est plein, la raison d'un plantage est toujours notée.
+- **Profil reçu de quelqu'un** : il ne peut plus faire contacter un autre ordinateur par Windows.
+
 ## Version 3.6
 ### Nouveautés
 - **Fenêtre des nouveautés** : après une mise à jour, elle s'ouvre une fois et explique ce qui change.

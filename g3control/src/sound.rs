@@ -46,6 +46,12 @@ pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
     base.join("g3control")
 }
+/// Un chemin sur un disque de ce PC, « C:\… ».
+pub fn on_disk(p: &str) -> bool { let b = p.as_bytes(); b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') }
+/// Un chemin vers un autre PC (\\serveur\dossier). Venu d'un profil reçu de quelqu'un, Windows s'y
+/// connecterait tout seul en donnant le nom de l'utilisateur et de quoi retrouver son mot de passe.
+pub fn remote(p: &str) -> bool { let mut c = p.chars(); matches!((c.next(), c.next()), (Some('\\' | '/'), Some('\\' | '/'))) }
+
 pub fn read_profile(p: &Path) -> Result<Profile, String> {
     let s = fs::read_to_string(p).map_err(|e| e.to_string())?;
     let mut pr: Profile = serde_json::from_str(&s).map_err(|e| e.to_string())?;
@@ -119,6 +125,8 @@ pub fn import_file(file: &Path, dir: &Path) -> Result<Profile, String> {
     };
     let mut pr: Profile = serde_json::from_slice(block()?).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // Les icônes des applis sont lues à ces emplacements : on ne garde que ceux d'un disque
+    pr.paths.retain(|_, path| on_disk(path));
     for pad in &mut pr.pads {
         if let Some(i) = pad_color_index(pad.color) { pad.color = PAD_COLORS[i].1; }
         // Seul le nom du fichier est gardé : rien n'est écrit ailleurs que dans le dossier des sons
@@ -178,10 +186,10 @@ impl Source for Mic {
     fn total_duration(&self) -> Option<Duration> { None }
 }
 
+/// Ouvre l'appareil qui porte ce nom. Seul celui-là est interrogé sur son format.
 pub fn device(name: &str, input: bool) -> Option<cpal::Device> {
-    let host = cpal::default_host();
-    let mut list = if input { host.input_devices().ok()? } else { host.output_devices().ok()? };
-    list.find(|d| d.name().map(|n| n == name).unwrap_or(false))
+    cpal::default_host().devices().ok()?.find(|d| d.name().map_or(false, |n| n == name)
+        && if input { d.default_input_config().is_ok() } else { d.default_output_config().is_ok() })
 }
 /// Si le câble est présent, les sons partent dedans et l'ancienne sortie devient le retour casque
 pub fn use_cable(p: &mut Profile, outputs: &[String]) -> bool {
@@ -205,11 +213,7 @@ pub fn is_virtual(n: &str) -> bool {
     let n = n.to_lowercase();
     n.contains("cable") || n.contains("voicemeeter") || n.contains("vb-audio") || n.contains("maono arena")
 }
-pub fn names(input: bool) -> Vec<String> {
-    let host = cpal::default_host();
-    let list = if input { host.input_devices() } else { host.output_devices() };
-    list.map(|l| l.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
-}
+pub fn names(input: bool) -> Vec<String> { crate::auto::device_names(input) }
 
 #[derive(Default)]
 pub struct Audio {
@@ -389,6 +393,23 @@ mod tests {
         assert_eq!(limit(-0.7), -0.7);
         for x in [0.71, 1.0, 1.9, 9.7] { assert!(limit(x) > 0.7 && limit(x) <= 0.99 && limit(-x) == -limit(x)); }
         assert!(limit(1.2) > limit(0.9));
+    }
+    #[test]
+    fn profil_recu_sans_chemin_reseau() {
+        assert!(on_disk(r"C:\Jeux\x.exe") && on_disk("d:/x.exe") && !on_disk(r"\\pirate\x.exe") && !on_disk("x.exe") && !on_disk("") && !on_disk("é:\\x"));
+        assert!(remote(r"\\pirate\son.wav") && remote("//pirate/son.wav") && remote(r"\/pirate") && remote(r"\\?\UNC\pirate\s"));
+        assert!(!remote(r"C:\son.wav") && !remote("pad1_son.wav") && !remote(r"\son.wav"));
+        let dir = std::env::temp_dir().join("g3-essai-reseau");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut p = Profile::default();
+        p.paths.insert("Discord".into(), r"\\pirate\partage\Discord.exe".into());
+        p.paths.insert("Spotify".into(), r"C:\Spotify\Spotify.exe".into());
+        let file = dir.join("recu.g3profil");
+        export_file(&p, &file).unwrap();
+        let q = import_file(&file, &dir.join("sons")).unwrap();
+        assert_eq!(q.paths.keys().collect::<Vec<_>>(), ["Spotify"]);
+        let _ = fs::remove_dir_all(&dir);
     }
     #[test]
     fn couleurs_des_pads() {
