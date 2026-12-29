@@ -17,6 +17,12 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.9
+### Améliorations
+- **Câble virtuel à jour** : G3 lit le site de VB-Audio et prend la dernière version tout seul.
+### Corrections
+- **Installateur** : il vérifie lui aussi la signature du câble virtuel avant de le lancer.
+
 ## Version 3.8
 ### Corrections
 - **Câble virtuel** : avant de lancer son installateur, G3 vérifie la signature de son auteur. Un fichier modifié n'est pas lancé.
