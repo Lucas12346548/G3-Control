@@ -5,6 +5,9 @@ use egui::{Color32, ColorImage, TextureId, TexturesDelta};
 use std::{collections::HashMap, sync::Arc};
 
 const TILE: i32 = 64;
+/// Le fond est gardé 4 fois plus petit en largeur et en hauteur (16 fois moins de mémoire).
+/// Ses dégradés sont si doux que l'agrandissement ne se voit pas.
+const BACK: usize = 4;
 
 /// Les images ne sont pas recopiées : le dessin garde celle d'egui
 enum Pixels { Alpha(Vec<u8>), Color(Arc<ColorImage>) }
@@ -21,7 +24,7 @@ pub struct Renderer {
     /// Empreinte de chaque sommet, réutilisée d'une image à l'autre
     points: Vec<u64>,
     stale: bool,
-    /// Le fond, dessiné une seule fois : les tuiles modifiées le recopient au lieu de le recalculer
+    /// Le fond, dessiné une seule fois en petit : les tuiles modifiées l'agrandissent au lieu de le recalculer
     back: Vec<u32>,
     back_key: u64,
 }
@@ -69,17 +72,19 @@ impl Renderer {
             let Primitive::Mesh(mesh) = &p.primitive else { continue };
             for q in &mesh.vertices { mix(q.pos.x.to_bits() as u64 | (q.pos.y.to_bits() as u64) << 32); mix(u32::from_le_bytes(q.color.to_array()) as u64); }
         }
-        if key == self.back_key && self.back.len() == w * h { return; }
+        let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
+        if key == self.back_key && self.back.len() == bw * bh { return; }
         self.back_key = key;
         self.back.clear();
-        self.back.resize(w * h, u32::from_be_bytes([0, background.r(), background.g(), background.b()]));
+        self.back.resize(bw * bh, u32::from_be_bytes([0, background.r(), background.g(), background.b()]));
+        let ppp = ppp / BACK as f32;
         for p in prims {
             let Primitive::Mesh(mesh) = &p.primitive else { continue };
-            let Some(clip) = clip_pixels(p, ppp, w, h) else { continue };
+            let Some(clip) = clip_pixels(p, ppp, bw, bh) else { continue };
             let Some(texture) = self.textures.get(&mesh.texture_id) else { continue };
             for t in mesh.indices.chunks_exact(3) {
                 let v = [&mesh.vertices[t[0] as usize], &mesh.vertices[t[1] as usize], &mesh.vertices[t[2] as usize]];
-                if let Some(area) = bounds(v, ppp, clip) { triangle(&mut self.back, w, texture, v, ppp, area); }
+                if let Some(area) = bounds(v, ppp, clip) { triangle(&mut self.back, bw, texture, v, ppp, area); }
             }
         }
         self.stale = true;
@@ -130,9 +135,10 @@ impl Renderer {
         for (i, _) in dirty.iter().enumerate().filter(|d| *d.1) {
             let (x0, y0) = ((i as i32 % cols) * TILE, (i as i32 / cols) * TILE);
             let tile = [x0 as usize, y0 as usize, ((x0 + TILE) as usize).min(w), ((y0 + TILE) as usize).min(h)];
+            let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
             for y in tile[1]..tile[3] {
-                let line = y * w + tile[0]..y * w + tile[2];
-                if self.back.len() == w * h { self.fb[line.clone()].copy_from_slice(&self.back[line]); } else { self.fb[line].fill(bg); }
+                let line = &mut self.fb[y * w + tile[0]..y * w + tile[2]];
+                if self.back.len() == bw * bh { enlarge(line, &self.back[(y / BACK).min(bh - 1) * bw..][..bw], tile[0] / BACK); } else { line.fill(bg); }
             }
             // Les tuiles voisines d'une même ligne sont recopiées d'un seul coup
             match changed.last_mut() {
@@ -166,6 +172,11 @@ impl Renderer {
         }
         changed
     }
+}
+
+/// Une ligne du fond agrandie : chaque pixel gardé en couvre `BACK`. `from` est le premier pixel gardé.
+fn enlarge(line: &mut [u32], small: &[u32], from: usize) {
+    for (i, part) in line.chunks_mut(BACK).enumerate() { part.fill(small[(from + i).min(small.len() - 1)]); }
 }
 
 // Arrondis sans appel à la bibliothèque mathématique, plus rapides
@@ -279,7 +290,6 @@ fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3]
     let flat_texel = texel(texture, v[0].uv.x, v[0].uv.y);
     let flat_color = v[0].color.to_array().map(|x| x as u32);
     let opaque = v.iter().all(|q| q.color.a() == 255);
-    let tint = |col: [u32; 4], t: [u32; 4]| -> [u32; 4] { std::array::from_fn(|i| mul(col[i], t[i])) };
     // Pentes des couleurs et des coordonnées de texture, par pixel
     let (x0, y0) = (a.0 as f32 / 16.0, a.1 as f32 / 16.0);
     let (x1, y1, x2, y2) = (b.0 as f32 / 16.0 - x0, b.1 as f32 / 16.0 - y0, c.0 as f32 / 16.0 - x0, c.1 as f32 / 16.0 - y0);
@@ -322,6 +332,14 @@ fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3]
             }
             continue;
         }
+        // Lettres et images droites : sur une ligne de l'écran, on reste sur la même ligne de l'image
+        if same_color && !same_uv && dx[5].abs() * (texture.h as f32) < 1e-3 {
+            match &texture.px {
+                Pixels::Alpha(a) => letters(line, &a[((cur[5] * texture.h as f32) as usize).min(texture.h - 1) * texture.w..][..texture.w], cur[4], dx[4], flat_color),
+                Pixels::Color(c) => picture(line, &c.pixels, [texture.w, texture.h], [cur[4], cur[5]], dx[4], flat_color),
+            }
+            continue;
+        }
         for px in line {
             let col = if same_color { flat_color } else { std::array::from_fn(|i| (cur[i] + 0.5).clamp(0.0, 255.0) as u32) };
             let t = if same_uv { flat_texel } else { texel(texture, cur[4], cur[5]) };
@@ -331,6 +349,60 @@ fn triangle(fb: &mut [u32], width: usize, texture: &Texture, mut v: [&Vertex; 3]
             }
             for i in 0..6 { cur[i] += dx[i]; }
         }
+    }
+}
+
+#[inline]
+fn tint(col: [u32; 4], t: [u32; 4]) -> [u32; 4] { std::array::from_fn(|i| mul(col[i], t[i])) }
+
+/// Un morceau de lettre : une seule couleur, seule la transparence vient de la police
+fn letters(line: &mut [u32], row: &[u8], mut u: f32, du: f32, col: [u32; 4]) {
+    let (w, last) = (row.len() as f32, row.len() - 1);
+    let full = (col[0] << 16) | (col[1] << 8) | col[2];
+    for px in line {
+        let a = row[((u * w) as usize).min(last)] as u32;
+        if a == 255 && col[3] == 255 { *px = full; } else if a != 0 { *px = over(tint(col, [a; 4]), *px); }
+        u += du;
+    }
+}
+
+/// Un morceau d'image (table 3D, logo, icônes), lissé entre les 4 pixels voisins, tout en nombres entiers
+fn picture(line: &mut [u32], image: &[Color32], [w, h]: [usize; 2], [u, v]: [f32; 2], du: f32, col: [u32; 4]) {
+    let fy = (v * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let y = fy as usize;
+    let ky = ((fy - y as f32) * 256.0 + 0.5) as u32;
+    let (top, low) = (&image[y * w..][..w], &image[(y + 1).min(h - 1) * w..][..w]);
+    // Position dans l'image en 1/65536 de pixel
+    let mut at = ((u * w as f32 - 0.5) * 65536.0) as i64;
+    let step = (du * w as f32 * 65536.0).round() as i64;
+    let end = ((w - 1) as i64) << 16;
+    let white = col == [255; 4];
+    // Deux couleurs à la fois : rouge et bleu, puis vert et transparence
+    let mix = |a: u32, b: u32, k: u32| {
+        let low = (((a & 0x00ff_00ff) * (256 - k) + (b & 0x00ff_00ff) * k + 0x0080_0080) >> 8) & 0x00ff_00ff;
+        let high = (((a >> 8) & 0x00ff_00ff) * (256 - k) + ((b >> 8) & 0x00ff_00ff) * k + 0x0080_0080) & 0xff00_ff00;
+        low | high
+    };
+    let word = |c: Color32| u32::from_le_bytes(c.to_array());
+    for px in line {
+        let p = at.clamp(0, end);
+        let x = (p >> 16) as usize;
+        let kx = (((p & 0xffff) + 128) >> 8) as u32;
+        let x2 = (x + 1).min(w - 1);
+        let mut c = word(top[x]);
+        if kx != 0 { c = mix(c, word(top[x2]), kx); }
+        if ky != 0 {
+            let mut d = word(low[x]);
+            if kx != 0 { d = mix(d, word(low[x2]), kx); }
+            c = mix(c, d, ky);
+        }
+        if white && c >> 24 == 255 {
+            *px = ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
+        } else if c != 0 {
+            let s = tint(col, c.to_le_bytes().map(|x| x as u32));
+            *px = over(s, *px);
+        }
+        at += step;
     }
 }
 
@@ -347,6 +419,73 @@ mod tests {
                 veil(&mut line, s);
                 assert_eq!(line[0], over(s, d), "{alpha} {d:x}");
             }
+        }
+    }
+
+    fn random(seed: &mut u64, span: u64) -> u64 { *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (*seed >> 33) % span }
+
+    /// Le chemin rapide des images donne la même chose que le calcul point par point (à un niveau près)
+    #[test]
+    fn fast_picture_matches_texel() {
+        let mut n = 7u64;
+        for case in 0..3000 {
+            let (w, h) = (1 + random(&mut n, 40) as usize, 1 + random(&mut n, 40) as usize);
+            let pixels: Vec<Color32> = (0..w * h).map(|_| if case % 3 == 0 { Color32::from_rgba_unmultiplied(random(&mut n, 256) as u8, random(&mut n, 256) as u8, random(&mut n, 256) as u8, random(&mut n, 256) as u8) } else { Color32::from_rgb(random(&mut n, 256) as u8, random(&mut n, 256) as u8, random(&mut n, 256) as u8) }).collect();
+            let texture = Texture { w, h, px: Pixels::Color(Arc::new(ColorImage { size: [w, h], pixels })) };
+            let Pixels::Color(image) = &texture.px else { unreachable!() };
+            let col = if case % 4 == 0 { [200, 100, 50, 210] } else { [255; 4] };
+            let len = 1 + random(&mut n, 60) as usize;
+            let (u, v) = (random(&mut n, 1200) as f32 / 1000.0 - 0.1, random(&mut n, 1200) as f32 / 1000.0 - 0.1);
+            let du = if case % 5 == 0 { 1.0 / w as f32 } else { random(&mut n, 1000) as f32 / 500.0 / len as f32 - 0.5 / len as f32 };
+            let under = random(&mut n, 1 << 24) as u32;
+            let mut line = vec![under; len];
+            picture(&mut line, &image.pixels, [w, h], [u, v], du, col);
+            let mut at = u;
+            for (i, got) in line.iter().enumerate() {
+                let t = texel(&texture, at, v);
+                let want = if t[3] != 0 || t[0] != 0 { over(tint(col, t), under) } else { under };
+                for shift in [0, 8, 16] {
+                    let (a, b) = ((got >> shift) & 255, (want >> shift) & 255);
+                    assert!(a.abs_diff(b) <= 2, "cas {case} pixel {i} : {got:06x} au lieu de {want:06x} ({w}x{h})");
+                }
+                at += du;
+            }
+        }
+    }
+
+    /// Le chemin rapide des lettres donne exactement la même chose
+    #[test]
+    fn fast_letters_match() {
+        let mut n = 11u64;
+        for case in 0..3000 {
+            let w = 1 + random(&mut n, 64) as usize;
+            let row: Vec<u8> = (0..w).map(|_| [0, 255, random(&mut n, 256) as u8][random(&mut n, 3) as usize]).collect();
+            let col = if case % 2 == 0 { [255, 255, 255, 255] } else { [90, 40, 120, 130] };
+            let len = 1 + random(&mut n, 30) as usize;
+            let (u, du) = (random(&mut n, 900) as f32 / 1000.0, 1.0 / w as f32);
+            let under = random(&mut n, 1 << 24) as u32;
+            let mut line = vec![under; len];
+            letters(&mut line, &row, u, du, col);
+            let mut at = u;
+            for got in line {
+                let a = row[((at * w as f32) as usize).min(w - 1)] as u32;
+                assert_eq!(got, if a != 0 { over(tint(col, [a; 4]), under) } else { under }, "cas {case}");
+                at += du;
+            }
+        }
+    }
+
+    /// Fenêtres de toutes les tailles, même minuscules : le petit fond agrandi couvre chaque pixel
+    #[test]
+    fn small_backdrop_covers_window() {
+        for (w, h) in [(1, 1), (3, 5), (4, 4), (63, 65), (1043, 651), (1920, 1057)] {
+            let small: Vec<u32> = (0..(w / BACK).max(1) as u32).collect();
+            let mut line = vec![u32::MAX; w.min(64)];
+            enlarge(&mut line, &small, w.saturating_sub(64) / BACK);
+            assert!(line.iter().all(|p| *p != u32::MAX), "{w}x{h}");
+            let mut r = Renderer::default();
+            let painted = r.paint(&[], 1.0, w, h, Color32::from_rgb(1, 2, 3));
+            assert!(!painted.is_empty() && r.fb.iter().all(|p| *p == 0x010203));
         }
     }
 

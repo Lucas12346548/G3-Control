@@ -1,17 +1,17 @@
 //! Icône près de l'horloge, démarrage automatique, instance unique.
 use crate::Wake;
 use winit::event_loop::EventLoopProxy;
-use std::{sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}, Mutex, OnceLock}, os::windows::process::CommandExt, process::Command, time::Instant};
+use std::{sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}, Mutex, OnceLock}, time::Instant};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const TITLE: &str = "G3 Control · Mixage";
 pub const MENU_TITLE: &str = "G3 Control · Menu";
-const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
 fn find(title: &str) -> Option<HWND> { unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)).ok() } }
 fn window() -> Option<HWND> { find(TITLE) }
@@ -56,11 +56,23 @@ pub fn game_over_window() -> bool {
     }
 }
 
-fn reg(args: &[&str]) -> bool { Command::new("reg").args(args).creation_flags(0x08000000).output().map_or(false, |o| o.status.success()) }
+/// Écrit directement dans le registre : lancer reg.exe deux fois figeait le menu sur les vieux PC
 pub fn set_autostart(on: bool) {
-    let exe = std::env::current_exe().map(|p| format!("\"{}\" --background", p.display())).unwrap_or_default();
-    if on { reg(&["add", RUN, "/v", "G3Control", "/d", &exe, "/f"]); reg(&["delete", r"HKCU\Software\G3Control", "/v", "NoAutostart", "/f"]); }
-    else { reg(&["delete", RUN, "/v", "G3Control", "/f"]); reg(&["add", r"HKCU\Software\G3Control", "/v", "NoAutostart", "/d", "1", "/f"]); }
+    const NAME: PCWSTR = w!("G3Control");
+    let run = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let own = w!("Software\\G3Control");
+    let write = |key: PCWSTR, name: PCWSTR, value: &str| {
+        let data: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        unsafe { let _ = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(data.as_ptr() as *const _), (data.len() * 2) as u32); }
+    };
+    let erase = |key: PCWSTR, name: PCWSTR| unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name); };
+    if on {
+        if let Ok(exe) = std::env::current_exe() { write(run, NAME, &format!("\"{}\" --background", exe.display())); }
+        erase(own, w!("NoAutostart"));
+    } else {
+        erase(run, NAME);
+        write(own, w!("NoAutostart"), "1");
+    }
 }
 
 /// Faux si G3 Control tourne déjà (on lui demande alors d'ouvrir sa fenêtre).
@@ -106,4 +118,17 @@ pub fn spawn(event: HANDLE, ui: EventLoopProxy<Wake>, rgba: &'static [u8]) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Écrit dans le registre de la machine : lancé seulement sur les serveurs d'essai
+    #[test]
+    #[ignore]
+    fn demarrage_avec_windows() {
+        super::set_autostart(true);
+        assert!(crate::auto::autostart());
+        super::set_autostart(false);
+        assert!(!crate::auto::autostart());
+    }
 }

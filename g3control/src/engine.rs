@@ -55,9 +55,13 @@ fn frame(cmd: u8, addr: u16, value: Option<u16>) -> [u8; 65] {
 /// Journal des échanges utiles au diagnostic du Mute (effacé à chaque lancement)
 pub fn journal(line: String) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("journal_hid.txt")) {
-        if f.metadata().map_or(0, |m| m.len()) < 200_000 { let _ = writeln!(f, "{line}"); }
-    }
+    rotate(&data_dir().join("journal_hid.txt"), 200_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("journal_hid.txt")) { let _ = writeln!(f, "{line}"); }
+}
+/// Au-delà de `max` octets le fichier devient « _precedent » et un nouveau commence :
+/// le journal ne grossit pas sans fin, et les dernières lignes (un plantage) sont toujours écrites
+fn rotate(file: &std::path::Path, max: u64) {
+    if std::fs::metadata(file).map_or(false, |m| m.len() > max) { let _ = std::fs::rename(file, file.with_file_name("journal_precedent.txt")); }
 }
 /// Même commande que MAONO Arena 3.3.2 : 0x203e + 3 × piste, 1 = coupé, 2 = actif.
 /// Sur la table testée, écrire une piste peut agir aussi sur les voyants suivants :
@@ -318,10 +322,6 @@ fn usage() -> (f32, f32) {
     }
 }
 pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
-    // Le journal survit aux relances ; il ne tourne que lorsqu'il est plein
-    if std::fs::metadata(data_dir().join("journal_hid.txt")).map_or(false, |m| m.len() > 150_000) {
-        let _ = std::fs::rename(data_dir().join("journal_hid.txt"), data_dir().join("journal_precedent.txt"));
-    }
     let started = Instant::now();
     let mut logged = None::<Instant>;
     let mut reports: Vec<([u8; 65], usize)> = Vec::with_capacity(32);
@@ -649,5 +649,28 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
             }
             if log_now { logged = Some(Instant::now()); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Le journal plein recommence au lieu de se taire
+    #[test]
+    fn journal_plein_recommence() {
+        let dir = std::env::temp_dir().join("g3-essai-journal");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("journal_hid.txt");
+        std::fs::write(&file, "court").unwrap();
+        rotate(&file, 10);
+        assert!(file.exists());
+        for turn in 0..2 {
+            std::fs::write(&file, vec![b'a' + turn; 20]).unwrap();
+            rotate(&file, 10);
+            assert!(!file.exists());
+            assert_eq!(std::fs::read(dir.join("journal_precedent.txt")).unwrap(), vec![b'a' + turn; 20]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
