@@ -73,6 +73,8 @@ function Lancer($volume, $arguments) {
     $profil = @{ welcome = $false; discord_auto = $false; auto_done = $true; mic_on = $true; monitor_on = $false; mic_volume = $volume
         input = $cableOut; output = $vm } | ConvertTo-Json
     [IO.File]::WriteAllText("$reglages\profile.json", $profil)
+    # Sinon les nouveautés couvrent la fenêtre et le clic sur Soundboard ne passe pas
+    [IO.File]::WriteAllText("$reglages\notes_vues.txt", '99.0.0')
     if ($arguments) { Start-Process $g3 -ArgumentList $arguments | Out-Null } else { Start-Process $g3 | Out-Null }
     Start-Sleep 6
 }
