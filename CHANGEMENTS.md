@@ -6,7 +6,7 @@ l'historique dans Réglages, et le texte de la release GitHub.
 
 Pour une nouvelle version, ajoute en haut :
 
-## Version 3.7
+## Version X.Y
 ### Nouveautés
 - **Titre court** : explication claire.
 ### Améliorations
