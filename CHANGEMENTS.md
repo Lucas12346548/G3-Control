@@ -17,6 +17,10 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.8
+### Corrections
+- **Câble virtuel** : avant de lancer son installateur, G3 vérifie la signature de son auteur. Un fichier modifié n'est pas lancé.
+
 ## Version 3.7
 ### Performances
 - **Page RGB plus rapide** : la table s'affiche environ 3 fois plus vite. Les autres pages s'affichent aussi un peu plus vite.
