@@ -1,0 +1,116 @@
+# Essai avant publication : tous les tests sur un vrai Windows, avec une carte son virtuelle.
+name: Essai 3.10
+
+on:
+  push:
+    branches: [essai-310]
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler les tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 jq
+          rustup target add x86_64-pc-windows-gnu
+          cd g3control
+          exe=$(CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo test --no-run --release --bin g3control --target x86_64-pc-windows-gnu --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable')
+          mkdir ../sortie && cp "$exe" ../sortie/tests.exe
+          sh build.sh
+          cp target/x86_64-pc-windows-gnu/release/g3control.exe ../sortie/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests
+          path: sortie
+
+  essayer:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: .
+      - name: Tous les tests, puis ceux qui demandent un vrai Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tests.exe | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'tests en échec' }
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          curl.exe -sS -L --fail -o cable.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
+          Expand-Archive cable.zip cable -Force
+          foreach ($f in Get-ChildItem cable -Recurse -Include *.cat, *.sys) {
+            $cert = (Get-AuthenticodeSignature $f.FullName).SignerCertificate
+            if ($cert) { $m = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $m.Open('ReadWrite'); $m.Add($cert); $m.Close() }
+          }
+          $s = Get-AuthenticodeSignature cable/VBCABLE_Setup_x64.exe
+          Write-Host "signature du programme VB-CABLE : $($s.Status) $($s.SignerCertificate.Subject)"
+          $p = Start-Process (Resolve-Path cable/VBCABLE_Setup_x64.exe) -ArgumentList '-i', '-h' -WorkingDirectory cable -PassThru
+          if (-not $p.WaitForExit(150000)) { throw 'installation du câble sans réponse' }
+          Restart-Service audiosrv -Force
+          Start-Sleep 10
+          ./tests.exe --ignored --nocapture --test-threads=1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'tests Windows en échec' }
+
+  # Le vrai installateur, fenêtre comprise, sur une machine sans câble : c'est G3 qui le télécharge et le pose
+  installateur:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: g3control/target/x86_64-pc-windows-gnu/release
+      - name: Installer comme une personne
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q g3control-installeur\MAONO_G3_Control.iss
+          if ($LASTEXITCODE -ne 0) { throw 'compilation de l''installateur' }
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          curl.exe -sS -L --fail -o cable.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
+          Expand-Archive cable.zip cable -Force
+          foreach ($f in Get-ChildItem cable -Recurse -Include *.cat, *.sys) {
+            $cert = (Get-AuthenticodeSignature $f.FullName).SignerCertificate
+            if ($cert) { $m = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $m.Open('ReadWrite'); $m.Add($cert); $m.Close() }
+          }
+          function Cable { [bool](Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object FriendlyName -like '*VB-Audio*') }
+          if (Cable) { throw 'le câble est déjà là avant l''essai' }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Photo {
+            $z = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $b = New-Object System.Drawing.Bitmap $z.Width, $z.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($z.Left, $z.Top, 0, 0, $b.Size)
+            $b.Save("$PWD\fin.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          }
+          $setup = Start-Process g3control-installeur\sortie\MAONO_G3_Control_Setup.exe -PassThru
+          $clavier = New-Object -ComObject WScript.Shell
+          $limite = (Get-Date).AddMinutes(6)
+          while (-not $setup.HasExited) {
+            if ((Get-Date) -gt $limite) { Photo; Write-Host "IMAGE bloque $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\fin.jpg")))"; throw 'installateur bloqué' }
+            Start-Sleep 5
+            if ($clavier.AppActivate('Installation de G3 Control pour MAONO G3')) {
+              Start-Sleep 1
+              if (Cable) { Start-Sleep 8; Photo }
+              $clavier.SendKeys('{ENTER}')
+            }
+          }
+          if (Test-Path fin.jpg) { Write-Host "IMAGE fin $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\fin.jpg")))" }
+          Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Test-Path "$env:APPDATA\g3control\vbcable\VBCABLE_Setup_x64.exe")) { throw 'G3 n''a pas téléchargé le câble' }
+          Restart-Service audiosrv -Force
+          Start-Sleep 10
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\G3Control\g3control.exe" -ArgumentList '--has-cable' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'le câble n''est pas installé' }
+          Write-Host 'RESULTAT câble posé par l''installateur'

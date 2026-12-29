@@ -121,6 +121,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         let inner = card.shrink(28.0);
         let step = view.step.min(STEPS.len() - 1);
         fx::begin(motion);
+        fx::zone(0, PAGES.len() + step, card.shrink(2.0), vec2(48.0, 0.0));
         fx::spot(ui.painter(), inner.min + vec2(26.0, 26.0), 48.0, th().accent, 0.4);
         assets.draw_logo(ui.painter(), Rect::from_min_size(inner.min, Vec2::splat(52.0)));
         let x = inner.left() + 68.0;

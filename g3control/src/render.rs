@@ -2,12 +2,14 @@
 //! L'écran est découpé en tuiles : seules les tuiles dont le contenu a changé sont redessinées.
 use egui::epaint::{ClippedPrimitive, ImageData, Primitive, Vertex};
 use egui::{Color32, ColorImage, TextureId, TexturesDelta};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 const TILE: i32 = 64;
 /// Le fond est gardé 4 fois plus petit en largeur et en hauteur (16 fois moins de mémoire).
 /// Ses dégradés sont si doux que l'agrandissement ne se voit pas.
 const BACK: usize = 4;
+/// Durée d'un passage d'une page à l'autre, en secondes
+const SLIDE: f32 = 0.34;
 
 /// Les images ne sont pas recopiées : le dessin garde celle d'egui
 enum Pixels { Alpha(Vec<u8>), Color(Arc<ColorImage>) }
@@ -27,6 +29,21 @@ pub struct Renderer {
     /// Le fond, dessiné une seule fois en petit : les tuiles modifiées l'agrandissent au lieu de le recalculer
     back: Vec<u32>,
     back_key: u64,
+    slide: Option<Slide>,
+    bg: u32,
+}
+
+/// Passage d'une page à l'autre : deux images déjà dessinées sont mélangées, rien n'est recalculé
+struct Slide {
+    rect: [usize; 4],
+    /// Chemin de la nouvelle page, en pixels, avant d'arriver à sa place
+    shift: (f32, f32),
+    card: bool,
+    start: Option<Instant>,
+    /// La page qui s'en va, puis la vraie image mise de côté pendant qu'on montre le mélange
+    old: Vec<u32>,
+    new: Vec<u32>,
+    mixed: bool,
 }
 
 impl Renderer {
@@ -55,7 +72,93 @@ impl Renderer {
     }
     pub fn free_textures(&mut self, delta: &TexturesDelta) { for id in &delta.free { self.textures.remove(id); } }
     /// Fenêtre réduite : l'image est rendue au système
-    pub fn release(&mut self) { self.fb = Vec::new(); self.size = [0, 0]; self.old = Vec::new(); self.new = Vec::new(); self.points = Vec::new(); self.back = Vec::new(); self.back_key = 0; }
+    pub fn release(&mut self) { self.fb = Vec::new(); self.size = [0, 0]; self.old = Vec::new(); self.new = Vec::new(); self.points = Vec::new(); self.back = Vec::new(); self.back_key = 0; self.slide = None; }
+
+    pub fn sliding(&self) -> bool { self.slide.is_some() }
+
+    /// À appeler avant `paint` : garde ce qui est à l'écran dans `rect` pour le faire sortir
+    pub fn slide(&mut self, rect: [usize; 4], shift: (f32, f32), card: bool) {
+        let [w, h] = self.size;
+        let [mut x0, mut y0, mut x1, mut y1] = [rect[0].min(w), rect[1].min(h), rect[2].min(w), rect[3].min(h)];
+        if x0 >= x1 || y0 >= y1 { return; }
+        // Un passage déjà en cours : on repart de ce qu'on voit, sans saut, et sur les deux zones
+        // pour qu'aucun morceau de l'ancienne image ne reste à l'écran
+        let mut card = card;
+        if let Some(before) = &self.slide {
+            let r = before.rect;
+            (x0, y0, x1, y1, card) = (x0.min(r[0]), y0.min(r[1]), x1.max(r[2]), y1.max(r[3]), card && before.card);
+            self.compose(Instant::now());
+        }
+        let mut old = Vec::new();
+        copy(&mut old, &self.fb, w, [x0, y0, x1, y1]);
+        self.restore();
+        self.slide = Some(Slide { rect: [x0, y0, x1, y1], shift, card, start: None, old, new: Vec::new(), mixed: false });
+    }
+
+    /// Après `paint` : écrit le mélange dans l'image et retourne la zone à montrer.
+    /// Il faut appeler `restore` une fois l'image montrée.
+    pub fn compose(&mut self, now: Instant) -> Option<[usize; 4]> {
+        let slide = self.slide.as_mut()?;
+        // Le départ est la première image montrée : un dessin long avant elle ne mange pas l'animation
+        let t = slide.start.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32() / SLIDE);
+        slide.start.get_or_insert(now);
+        let rect = slide.rect;
+        if t >= 1.0 { self.slide = None; return Some(rect); }
+        self.mix(t);
+        Some(rect)
+    }
+
+    /// La vraie page revient dans l'image : le dessin suivant part d'elle
+    pub fn restore(&mut self) {
+        let w = self.size[0];
+        let Some(slide) = self.slide.as_mut().filter(|s| s.mixed) else { return };
+        let [x0, y0, x1, _] = slide.rect;
+        for (row, line) in slide.new.chunks_exact(x1 - x0).enumerate() { self.fb[(y0 + row) * w + x0..][..line.len()].copy_from_slice(line); }
+        slide.mixed = false;
+    }
+
+    /// L'image à l'instant `t` (de 0 à 1) : la page sortante s'efface en glissant,
+    /// la nouvelle arrive de l'autre côté et apparaît du haut vers le bas, sur le fond qui ne bouge pas.
+    fn mix(&mut self, t: f32) {
+        let [w, h] = self.size;
+        let Some(slide) = self.slide.as_mut() else { return };
+        let [x0, y0, x1, y1] = slide.rect;
+        let (width, height) = (x1 - x0, y1 - y0);
+        if slide.old.len() != width * height { return; }
+        copy(&mut slide.new, &self.fb, w, slide.rect);
+        slide.mixed = true;
+        let smooth = |v: f32| { let v = v.clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) };
+        let left = (1.0 - t).powi(4);
+        let (nx, ny) = ((slide.shift.0 * left).round() as isize, (slide.shift.1 * left).round() as isize);
+        let (ox, oy) = ((-0.6 * slide.shift.0 * t * t).round() as isize, (-0.6 * slide.shift.1 * t * t).round() as isize);
+        let gone = 1.0 - smooth(t / 0.36);
+        let (bw, bh) = ((w / BACK).max(1), (h / BACK).max(1));
+        let mut base = vec![self.bg; width];
+        for row in 0..height {
+            let y = y0 + row;
+            // Dans un panneau, on garde sa couleur (prise sur son bord, où rien n'est écrit) : il ne clignote pas
+            if slide.card { base.fill(slide.new[row * width + 3.min(width - 1)]); }
+            else if self.back.len() == bw * bh { enlarge_from(&mut base, &self.back[(y / BACK).min(bh - 1) * bw..][..bw], x0); }
+            // Poids sur 256 : l'ancienne page posée sur le fond, puis la nouvelle par-dessus
+            let new_weight = (256.0 * smooth((t - 0.12 - 0.18 * row as f32 / height as f32) / 0.55)) as u32;
+            let old_weight = (256.0 * gone) as u32;
+            let out = &mut self.fb[y * w + x0..][..width];
+            out.copy_from_slice(&base);
+            // Partie de la ligne où une page déplacée tombe encore dans la zone
+            let span = |dx: isize, dy: isize| -> Option<(usize, std::ops::Range<usize>)> {
+                let from = row as isize - dy;
+                if from < 0 || from >= height as isize || dx.unsigned_abs() >= width { return None; }
+                let at = from as usize * width;
+                Some(if dx >= 0 { (dx as usize, at..at + width - dx as usize) } else { (0, at + (-dx) as usize..at + width) })
+            };
+            if old_weight > 0 {
+                if let Some((at, from)) = span(ox, oy) { for (o, &p) in out[at..].iter_mut().zip(&slide.old[from]) { *o = blend(*o, p, old_weight); } }
+            }
+            if new_weight > 0 {
+                if let Some((at, from)) = span(nx, ny) { for (o, &p) in out[at..].iter_mut().zip(&slide.new[from]) { *o = blend(*o, p, new_weight); } }
+            }
+        }
+    }
 
     /// Prépare le fond. Rien n'est recalculé tant que la taille et les couleurs sont les mêmes.
     pub fn set_back(&mut self, prims: &[ClippedPrimitive], ppp: f32, w: usize, h: usize, background: Color32) {
@@ -93,12 +196,14 @@ impl Renderer {
     /// Retourne les rectangles [x0, y0, x1, y1] redessinés
     pub fn paint(&mut self, prims: &[ClippedPrimitive], ppp: f32, w: usize, h: usize, background: Color32) -> Vec<[usize; 4]> {
         let bg = u32::from_be_bytes([0, background.r(), background.g(), background.b()]);
+        self.bg = bg;
         let (cols, rows) = ((w as i32 + TILE - 1) / TILE, (h as i32 + TILE - 1) / TILE);
         if self.size != [w, h] {
             self.size = [w, h];
             self.fb = vec![bg; w * h];
             self.old = vec![0; (cols * rows) as usize];
             self.stale = true;
+            self.slide = None;
         }
         self.new.clear();
         self.new.resize((cols * rows) as usize, 1);
@@ -177,6 +282,26 @@ impl Renderer {
 /// Une ligne du fond agrandie : chaque pixel gardé en couvre `BACK`. `from` est le premier pixel gardé.
 fn enlarge(line: &mut [u32], small: &[u32], from: usize) {
     for (i, part) in line.chunks_mut(BACK).enumerate() { part.fill(small[(from + i).min(small.len() - 1)]); }
+}
+/// La même chose à partir d'une colonne qui n'est pas un multiple de `BACK`
+fn enlarge_from(line: &mut [u32], small: &[u32], x: usize) {
+    let head = ((BACK - x % BACK) % BACK).min(line.len());
+    line[..head].fill(small[(x / BACK).min(small.len() - 1)]);
+    enlarge(&mut line[head..], small, (x + head) / BACK);
+}
+/// Recopie la zone dans `out`, sans réserver de mémoire à chaque image
+fn copy(out: &mut Vec<u32>, fb: &[u32], w: usize, [x0, y0, x1, y1]: [usize; 4]) {
+    out.clear();
+    out.reserve_exact((x1 - x0) * (y1 - y0));
+    for y in y0..y1 { out.extend_from_slice(&fb[y * w + x0..y * w + x1]); }
+}
+/// `over` posé sur `under` avec un poids de 0 à 256
+#[inline]
+fn blend(under: u32, over: u32, weight: u32) -> u32 {
+    let rest = 256 - weight;
+    let rb = ((under & 0xff00ff) * rest + (over & 0xff00ff) * weight) >> 8;
+    let g = ((under & 0x00ff00) * rest + (over & 0x00ff00) * weight) >> 8;
+    (rb & 0xff00ff) | (g & 0x00ff00)
 }
 
 // Arrondis sans appel à la bibliothèque mathématique, plus rapides
@@ -409,6 +534,30 @@ fn picture(line: &mut [u32], image: &[Color32], [w, h]: [usize; 2], [u, v]: [f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slide_leaves_nothing_behind() {
+        let (w, h) = (64, 48);
+        let mut r = Renderer::default();
+        r.size = [w, h];
+        r.fb = vec![0x10_10_10; w * h];
+        let t0 = Instant::now();
+        // une page entière, puis un sous-menu plus petit cliqué en plein passage
+        r.slide([0, 8, 64, 48], (8.0, 0.0), false);
+        r.fb.fill(0x80_80_80);
+        assert_eq!(r.compose(t0), Some([0, 8, 64, 48]));
+        r.restore();
+        assert!(r.fb.iter().all(|&p| p == 0x80_80_80));
+        r.slide([8, 16, 40, 40], (0.0, 8.0), true);
+        r.fb.fill(0xc0_c0_c0);
+        for ms in [0, 100, 200] {
+            assert_eq!(r.compose(t0 + std::time::Duration::from_millis(ms)), Some([0, 8, 64, 48]));
+            r.restore();
+            assert!(r.fb.iter().all(|&p| p == 0xc0_c0_c0));
+        }
+        assert_eq!(r.compose(t0 + std::time::Duration::from_secs(1)), Some([0, 8, 64, 48]));
+        assert!(!r.sliding() && r.fb.iter().all(|&p| p == 0xc0_c0_c0));
+    }
 
     #[test]
     fn veil_matches_over() {

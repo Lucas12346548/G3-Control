@@ -170,7 +170,8 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, cmd
     let panel = Rect::from_min_max(pos2(menu.right() + 12.0, body.top()), body.max);
     {
         card(ui.painter(), panel);
-        // Le contenu glisse à chaque changement de catégorie
+        // Le contenu monte ou descend à chaque changement de catégorie
+        fx::zone(1, chosen, panel.shrink(2.0), vec2(0.0, 36.0));
         {
             let inner = panel.shrink2(vec2(20.0, 16.0));
             label(ui.painter(), inner.min, Align2::LEFT_TOP, SECTIONS[chosen].0, 20.0, th().text, inner.width());

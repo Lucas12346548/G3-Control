@@ -65,6 +65,8 @@ pub struct View {
     pub still: bool,
     /// Fenêtre des nouveautés ou historique, quand elle est ouverte
     pub news: Option<News>,
+    /// Passage d'une page à l'autre à montrer : zone et chemin, en points
+    pub slide: Option<(Rect, Vec2, bool)>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -85,12 +87,13 @@ pub struct Assets {
     flash: f64,
     /// Passage d'un thème à l'autre en cours
     fading: bool,
+    zones: fx::Zones,
 }
 
 impl Assets {
     pub fn new(ctx: &egui::Context, logo: &[u8], page: usize) -> Self {
         let logo = ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([128, 128], logo), egui::TextureOptions::LINEAR);
-        Self { logo, icons: HashMap::new(), glide: [Glide { from: -1.0, to: -1.0, start: 0.0 }; 4], meter: [0.0; 4], meter_time: 0.0, page, picker: None, theme: None, table: None, flash: -1.0, fading: false }
+        Self { logo, icons: HashMap::new(), glide: [Glide { from: -1.0, to: -1.0, start: 0.0 }; 4], meter: [0.0; 4], meter_time: 0.0, page, picker: None, theme: None, table: None, flash: -1.0, fading: false, zones: [None; 2] }
     }
     fn icon(&mut self, ctx: &egui::Context, path: &str) -> Option<TextureHandle> {
         self.icons.entry(path.to_string()).or_insert_with(|| {
@@ -621,11 +624,17 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
     for i in 0..5 { places[i] = Rect::from_min_size(pos2(x, bar.top() + 4.0), vec2(widths[i], 34.0)); x += widths[i] + 2.0; }
     // Le clic d'abord : la pastille et les textes d'une même image parlent de la même page
     let tabs: [Response; 5] = std::array::from_fn(|i| ui.interact(places[i], Id::new(("nav", i)), Sense::click()));
-    if let Some(i) = (0..5).find(|&i| tabs[i].clicked()) { view.page = i; ui.ctx().request_repaint(); }
+    if let Some(i) = (0..5).find(|&i| tabs[i].clicked()) {
+        ui.ctx().data_mut(|d| d.insert_temp(Id::new("nav-right"), i > view.page));
+        view.page = i;
+        ui.ctx().request_repaint();
+    }
     // La pastille glisse vers la page choisie : seule cette barre est redessinée pendant le trajet
     let chosen = places[view.page.min(4)];
-    let left = fx::slide_to(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), 0.14);
-    let right = fx::slide_to(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), 0.14);
+    let rightward = ui.ctx().data(|d| d.get_temp::<bool>(Id::new("nav-right"))).unwrap_or(true);
+    let (slow, fast) = (0.34, 0.18);
+    let left = fx::slide_to(ui.ctx(), Id::new("nav-l"), chosen.left() - bar.left(), if rightward { slow } else { fast });
+    let right = fx::slide_to(ui.ctx(), Id::new("nav-r"), chosen.right() - bar.left(), if rightward { fast } else { slow });
     let tab = Rect::from_min_max(pos2(bar.left() + left, chosen.top()), pos2(bar.left() + right.max(left + 30.0), chosen.bottom()));
     fx::glow(ui.painter(), tab, 17.0, Color32::WHITE, 0.3, 9.0);
     ui.painter().rect_filled(tab, 17.0, Color32::WHITE);
@@ -642,7 +651,6 @@ fn header(ui: &mut Ui, r: Rect, s: &Shared, view: &mut View, assets: &Assets) {
             content(ui, places[i], (!narrow).then_some(*icon), name, 14.0, th().pill);
             ui.set_clip_rect(whole);
         }
-        resp.on_hover_text(format!("Page {name}"));
     }
 
     // La connexion : un voyant fixe, pour ne rien redessiner quand rien ne change
@@ -683,7 +691,11 @@ fn prepare(ctx: &egui::Context, s: &Shared, assets: &mut Assets) {
 pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut Assets, cmds: &mut Vec<Cmd>) {
     let motion = !s.p.reduce_motion && !view.still;
     prepare(ctx, s, assets);
-    if s.p.welcome { assets.table = None; return welcome::draw(ctx, s, view, assets); }
+    if s.p.welcome {
+        assets.table = None;
+        welcome::draw(ctx, s, view, assets);
+        return moved(view, assets, motion);
+    }
     for i in 0..4 {
         let Some(&k) = (s.p.keys[i] as usize).checked_sub(1).and_then(|n| FKEYS.get(n)) else { continue };
         // Garder la touche enfoncée ne doit pas relancer puis couper le son en boucle
@@ -711,6 +723,8 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
         let top = Rect::from_min_size(all.min, vec2(all.width(), 56.0));
         let body = Rect::from_min_max(pos2(all.left() + 16.0, top.bottom() + 10.0), all.max - vec2(16.0, 14.0));
         fx::backdrop(Rect::from_min_max(pos2(all.left(), top.bottom()), all.max));
+        let shown = view.page.min(PAGES.len() - 1);
+        fx::zone(0, shown, Rect::from_min_max(pos2(all.left(), top.bottom() + 4.0), all.max), vec2(56.0, 0.0));
         match view.page {
             0 => anchor = mix::page(ui, body, s, view, assets, cmds, motion),
             1 => board::page(ui, body, s, view, cmds, motion),
@@ -724,4 +738,12 @@ pub fn draw(ctx: &egui::Context, s: &mut Shared, view: &mut View, assets: &mut A
     if view.news.is_some() { assets.picker = None; }
     picker(ctx, s, assets, cmds, anchor);
     news::draw(ctx, view, motion);
+    moved(view, assets, motion);
+}
+
+/// Compare ce qui vient d'être dessiné à l'image d'avant : une page ou une partie a-t-elle changé ?
+fn moved(view: &mut View, assets: &mut Assets, motion: bool) {
+    let now = fx::zones();
+    view.slide = fx::change(&assets.zones, &now).filter(|_| motion && view.news.is_none());
+    assets.zones = now;
 }
