@@ -208,7 +208,7 @@ fn dialog(gui: &Gui, shared: &Arc<Mutex<Shared>>, request: ui::Dialog, tx: &Send
             shared.lock().unwrap().msg = "Téléchargement de VB-CABLE…".into();
             let (shared, proxy) = (shared.clone(), proxy.clone());
             std::thread::spawn(move || {
-                let msg = cable::install().err().unwrap_or("Clique sur Install Driver, puis redémarre le PC");
+                let msg = cable::install(false).err().unwrap_or("Clique sur Install Driver, puis redémarre le PC");
                 shared.lock().unwrap().msg = msg.into();
                 let _ = proxy.send_event(Wake::Changed);
                 BUSY.store(false, Ordering::SeqCst);
@@ -271,6 +271,10 @@ fn main() {
     // Question posée par l'installateur : le câble est-il déjà là ? Code 0 pour oui.
     if std::env::args().any(|a| a == "--has-cable") {
         std::process::exit(!names(false).iter().any(|n| is_cable_in(n)) as i32);
+    }
+    // Demandé par l'installateur : télécharger, vérifier et poser le câble. Code 0 si c'est fait.
+    if std::env::args().any(|a| a == "--install-cable") {
+        std::process::exit(cable::install(true).is_err() as i32);
     }
     // Demandé par le désinstallateur : rendre à Windows le vrai micro
     if std::env::args().any(|a| a == "--restore-mic") {

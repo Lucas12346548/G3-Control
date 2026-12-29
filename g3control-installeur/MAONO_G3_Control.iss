@@ -1,11 +1,8 @@
 ; Installateur de G3 Control (logiciel indépendant pour la table MAONO G3).
 ; Il installe l'exécutable déjà compilé, sans modifier le logiciel.
 ; Compiler : ISCC.exe MAONO_G3_Control.iss   (après : python visuels.py)
-#define Version "3.8"
+#define Version "3.9"
 #define Exe "..\g3control\target\x86_64-pc-windows-gnu\release\g3control.exe"
-#ifndef CableUrl
-  #define CableUrl "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"
-#endif
 
 [Setup]
 AppId={{8B5E2C1A-4F7D-4E0B-9A36-5C3D1F2A7B90}
@@ -65,7 +62,7 @@ type
 
 var
   Factor, Variant, Ticks, Shown, Target, CableState, TimerId: Integer;
-  Desktop, Cabling: Boolean;
+  Desktop: Boolean;
   LeftImg, RightImg, FillImg, Spinner, Check: TBitmapImage;
   Btn: array of TBitmapImage;
   Normal, Hover, Spins: array of TBitmap;
@@ -73,7 +70,6 @@ var
   Fill: TPanel;
   CheckArea: TLabel;
   Percent, Status: TNewStaticText;
-  Download: TDownloadWizardPage;
 
 function GetDC(Wnd: HWND): Longword; external 'GetDC@user32.dll stdcall';
 function ReleaseDC(Wnd: HWND; DC: Longword): Integer; external 'ReleaseDC@user32.dll stdcall';
@@ -140,10 +136,7 @@ begin
         bBack: WizardForm.BackButton.OnClick(WizardForm.BackButton);
         bBrowse: WizardForm.DirBrowseButton.OnClick(WizardForm.DirBrowseButton);
         bCancel:
-          // Pendant le téléchargement, « Annuler » abandonne seulement le câble (avec confirmation)
-          if Cabling then
-            Download.AbortButton.OnClick(Download.AbortButton)
-          else if WizardForm.CancelButton.Enabled then
+          if WizardForm.CancelButton.Enabled then
             WizardForm.CancelButton.OnClick(WizardForm.CancelButton);
         bLaunch: begin
             Exec(ExpandConstant('{app}\g3control.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
@@ -199,12 +192,6 @@ begin
       if Inside then Btn[I].Bitmap := Hover[I] else Btn[I].Bitmap := Normal[I];
     end;
   end;
-end;
-
-function OnDownload(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
-begin
-  if ProgressMax > 0 then Target := 600 + (Progress * 250) div ProgressMax;
-  Result := True;
 end;
 
 procedure Hide(C: TControl);
@@ -319,7 +306,6 @@ begin
   Fill.Visible := False;
   Spinner.Visible := False;
 
-  Download := CreateDownloadPage('', '', @OnDownload);
   TimerId := SetTimer(0, 0, 40, CreateCallback(@Tick));
 end;
 
@@ -345,8 +331,7 @@ procedure CurPageChanged(CurPageID: Integer);
 var Folder, Busy: Boolean;
 begin
   Folder := CurPageID = wpSelectDir;
-  // La page de téléchargement d'Inno reste invisible : on garde notre page d'installation
-  Busy := (CurPageID = wpPreparing) or (CurPageID = wpInstalling) or (CurPageID = Download.ID);
+  Busy := (CurPageID = wpPreparing) or (CurPageID = wpInstalling);
   WizardForm.OuterNotebook.Visible := False;
   WizardForm.DirEdit.Visible := Folder;
   Check.Visible := Folder;
@@ -425,37 +410,15 @@ begin
   WizardForm.Update;
 end;
 
-// VB-CABLE (VB-Audio, donationware) : paquet officiel, posé seulement s'il manque
-function InstallCable: Integer;
-var Dir, Setup: String; Code: Integer;
+// VB-CABLE (VB-Audio, donationware) : G3 prend la dernière version sur le site officiel,
+// vérifie sa signature, puis la pose. Code 0 si c'est fait.
+function InstallCable(App: String): Integer;
+var Code: Integer;
 begin
-  Result := CableFailed;
-  Cabling := True;
-  Stage('Téléchargement du câble audio…', 600);
-  Download.Clear;
-  Download.Add('{#CableUrl}', 'vbcable.zip', '');
-  Download.Show;
-  try
-    try
-      Download.Download;
-    except
-      Log('Téléchargement : ' + GetExceptionMessage);
-      exit;
-    end;
-    Stage('Préparation du câble audio…', 880);
-    Dir := ExpandConstant('{tmp}\vbcable');
-    ForceDirectories(Dir);
-    if not Exec(ExpandConstant('{sys}\tar.exe'), '-xf "' + ExpandConstant('{tmp}\vbcable.zip') + '" -C "' + Dir + '"', '',
-      SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then exit;
-    Setup := Dir + '\VBCABLE_Setup_x64.exe';
-    if not FileExists(Setup) then exit;
-    Stage('Installation du câble audio. Acceptez la demande de Windows.', 940);
-    if ShellExec('runas', Setup, '-i -h', Dir, SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
-      Result := CableInstalled;
-  finally
-    Download.Hide;
-    Cabling := False;
-  end;
+  Stage('Installation du câble audio. Acceptez la demande de Windows.', 940);
+  Btn[bCancel].Visible := False;
+  if Exec(App, '--install-cable', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then Result := CableInstalled
+  else Result := CableFailed;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -472,7 +435,7 @@ begin
     // Code 0 : le câble est déjà là
     if not Exec(App, '--has-cable', '', SW_HIDE, ewWaitUntilTerminated, Code) then CableState := CableFailed
     else if Code = 0 then CableState := CablePresent
-    else CableState := InstallCable;
+    else CableState := InstallCable(App);
   end;
   Target := 1000;
   Shown := 1000;
