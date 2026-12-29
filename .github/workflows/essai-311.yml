@@ -147,6 +147,10 @@ jobs:
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
               [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
               [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, ref MINMAXINFO l);
+              [StructLayout(LayoutKind.Sequential)] public struct MINMAXINFO { public POINT Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
+              // La plus petite taille que la souris peut donner à la fenêtre
+              public static POINT Smallest(IntPtr h) { var i = new MINMAXINFO(); SendMessage(h, 0x24, IntPtr.Zero, ref i); return i.MinTrack; }
               [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
               public struct RECT { public int Left, Top, Right, Bottom; }
               public struct POINT { public int X, Y; }
@@ -165,7 +169,7 @@ jobs:
             $z = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $b = New-Object System.Drawing.Bitmap $z.Width, $z.Height
             $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
-            $k = [math]::Min(1, 960 / $z.Width)
+            $k = [math]::Min(1.0, [double](960 / $z.Width))
             $petit = New-Object System.Drawing.Bitmap $b, ([int]($z.Width * $k)), ([int]($z.Height * $k))
             $petit.Save("$PWD/x.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
             Write-Host "IMAGE $nom $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/x.jpg")))"
@@ -182,9 +186,9 @@ jobs:
           # Clic sur un onglet : sa place suit le zoom du dessin (mêmes règles que ui::zoom)
           function Onglet($decalage) {
             $c = Client
-            $petit = [math]::Min($c.Right / 920, $c.Bottom / 600); $grand = [math]::Min($c.Right / 1040, $c.Bottom / 640)
+            $petit = [math]::Min([double]($c.Right / 920), [double]($c.Bottom / 600)); $grand = [math]::Min([double]($c.Right / 1040), [double]($c.Bottom / 640))
             $z = if ($petit -lt 1) { $petit } elseif ($grand -gt 1) { 1 + ($grand - 1) * 0.75 } else { 1 }
-            $z = [math]::Floor([math]::Max(0.5, [math]::Min(3, $z)) * 40 + 0.001) / 40
+            $z = [math]::Floor([math]::Max(0.5, [math]::Min(3.0, [double]$z)) * 40 + 0.001) / 40
             $pt = New-Object W+POINT; [void][W]::ClientToScreen($script:h, [ref]$pt)
             $x = $pt.X + [int]($c.Right / 2 + $decalage * $z); $y = $pt.Y + [int](28 * $z)
             [void][W]::SetForegroundWindow($script:h)
@@ -218,7 +222,13 @@ jobs:
             Onglet 20; Verifier "$e agrandie RGB"; Photo "$e-agrandie-rgb"
             Onglet -80; Verifier "$e agrandie Soundboard"; Photo "$e-agrandie-sons"
             [void][W]::ShowWindow($script:h, 9); Start-Sleep 1
-            Taille 1 1; Verifier "$e la plus petite possible"; Photo "$e-mini"
+            $m = [W]::Smallest($script:h); Write-Host "RESULTAT $e taille minimale à la souris : $($m.X) x $($m.Y)"
+            if ($m.X -lt 500 -or $m.X -gt 600 -or $m.Y -lt 340 -or $m.Y -gt 420) { throw "$e : taille minimale inattendue" }
+            # Un autre programme peut forcer la fenêtre encore plus petit : elle doit tenir
+            Taille 1 1; Verifier "$e forcée à rien"
+            Taille $m.X $m.Y; Verifier "$e la plus petite possible"
+            $c = Client; if ($c.Right -lt 500 -or $c.Bottom -lt 300) { throw "$e : la fenêtre n'est pas revenue" }
+            Photo "$e-mini"
             Onglet -195; Verifier "$e mini Mixage"; Photo "$e-mini-mixage"
             Onglet 200; Verifier "$e mini Réglages"; Photo "$e-mini-reglages"
             Taille 700 450; Onglet 20; Verifier "$e 700x450"; Photo "$e-700"
