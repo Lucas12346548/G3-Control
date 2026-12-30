@@ -32,8 +32,8 @@ Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque
 
 ### Performances
 
-- Le réseau n'est chargé que quand Bruit est allumé. En « Fort », compte environ 50 Mo de mémoire en plus et un peu de processeur.
-- Le téléchargement est plus gros, environ 10 Mo de plus, à cause du réseau.
+- **Mémoire** : le réseau n'est chargé que quand Bruit est allumé. En « Fort », compte environ 50 Mo de mémoire en plus et un peu de processeur.
+- **Téléchargement** : plus gros, environ 10 Mo de plus, à cause du réseau.
 
 ## Version 3.11
 
