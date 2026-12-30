@@ -54,6 +54,10 @@ jobs:
           Write-Host "signature du programme VB-CABLE : $($s.Status) $($s.SignerCertificate.Subject)"
           $p = Start-Process (Resolve-Path cable/VBCABLE_Setup_x64.exe) -ArgumentList '-i', '-h' -WorkingDirectory cable -PassThru
           if (-not $p.WaitForExit(150000)) { throw 'installation du câble sans réponse' }
+          foreach ($r in 'HKLM:', 'HKCU:') { foreach ($d in 'microphone', 'microphone\NonPackaged') {
+              $cle = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$d"
+              New-Item -Path $cle -Force | Out-Null; Set-ItemProperty -Path $cle -Name Value -Value Allow
+          } }
           Restart-Service audiosrv -Force
           Start-Sleep 10
           ./tests.exe --ignored --nocapture --test-threads=1 | Out-Host
