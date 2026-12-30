@@ -3,6 +3,7 @@ use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
 use crate::capture::{self, Tap};
 use crate::denoise::{Cleaner, Strength};
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant, fs, path::{Path, PathBuf}, sync::{mpsc, atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering}, Arc, Mutex}, time::Duration};
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
@@ -154,27 +155,63 @@ pub fn duration(path: &Path) -> Option<f32> {
 }
 
 /// Voix du micro, lue par blocs pour limiter le CPU. Silence si rien n'arrive.
-pub struct Mic { buf: Arc<Mutex<VecDeque<f32>>>, local: VecDeque<f32>, channels: u16, rate: u32, voice: Voice }
+pub struct Mic { buf: Arc<Mutex<VecDeque<f32>>>, local: VecDeque<f32>, channels: u16, rate: u32, voice: Voice, limiter: Limiter,
+    /// La file s'est vidée : on attend 20 ms d'avance avant de reprendre, plutôt que de hacher la voix
+    waiting: bool }
+impl Mic {
+    fn new(buf: Arc<Mutex<VecDeque<f32>>>, channels: u16, rate: u32, voice: Voice) -> Mic {
+        Mic { buf, local: VecDeque::new(), channels, rate, voice, limiter: Limiter::new(rate as usize * channels as usize), waiting: true }
+    }
+}
+/// Baisse le volume juste avant chaque crête trop forte puis le remonte doucement. La forme de la voix
+/// est gardée, alors qu'un écrasement des crêtes la fait grésiller quand le volume est poussé loin.
+struct Limiter { gain: f32, delay: VecDeque<f32>, ahead: usize, attack: f32, release: f32, hold: usize, wait: usize }
+impl Limiter {
+    /// `per_second` : valeurs lues par seconde, toutes voies comprises
+    fn new(per_second: usize) -> Limiter {
+        let ahead = (per_second / 500).max(1);
+        let step = |seconds: f32| 1.0 - (-1.0 / (seconds * per_second.max(1) as f32)).exp();
+        // Le volume reste baissé 12 ms après une crête : une voix grave a ses crêtes espacées d'autant
+        Limiter { gain: 1.0, delay: std::iter::repeat(0.0).take(ahead).collect(), ahead, attack: step(0.0004), release: step(0.15), hold: 0, wait: per_second * 12 / 1000 }
+    }
+    fn run(&mut self, x: f32) -> f32 {
+        let a = x.abs();
+        let target = if a > 0.9 { 0.9 / a } else { 1.0 };
+        if target < self.gain { self.gain += (target - self.gain) * self.attack; self.hold = self.wait; }
+        else if self.hold > 0 { self.hold -= 1; }
+        else { self.gain += (target - self.gain) * self.release; }
+        self.delay.push_back(x);
+        limit_top(self.delay.pop_front().unwrap_or(0.0) * self.gain)
+    }
+    fn reset(&mut self) { self.gain = 1.0; self.hold = 0; self.delay.clear(); self.delay.extend(std::iter::repeat(0.0).take(self.ahead)); }
+}
+/// Dernier filet : ce qui dépasse encore est arrondi, seulement tout en haut
+fn limit_top(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.9 { x } else { (0.9 + 0.09 * ((a - 0.9) / 0.09).tanh()).copysign(x) }
+}
 /// Volume appliqué à la voix et niveau envoyé, partagés avec l'écran (nombres à virgule rangés en bits)
 #[derive(Clone)]
 pub struct Voice { gain: Arc<AtomicU32>, peak: Arc<AtomicU32>, noise: Arc<AtomicU8> }
 impl Default for Voice { fn default() -> Self { Voice { gain: Arc::new(AtomicU32::new(1.0f32.to_bits())), peak: Default::default(), noise: Default::default() } } }
-/// Au-delà de 70 % du maximum les crêtes sont arrondies et ne le dépassent jamais. Sans cela la voix
-/// amplifiée dépasse le maximum, et c'est Windows qui choisit quoi en faire.
-pub fn limit(x: f32) -> f32 {
-    let a = x.abs();
-    if a <= 0.7 { x } else { (0.7 + 0.29 * ((a - 0.7) / 0.29).tanh()).copysign(x) }
-}
 impl Iterator for Mic {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         if self.local.is_empty() {
-            if let Ok(mut b) = self.buf.lock() { let n = b.len().min(480 * self.channels as usize); self.local.extend(b.drain(..n)); }
-            if self.local.is_empty() { self.local.extend(std::iter::repeat(0.0).take(64 * self.channels as usize)); }
-            // Volume et arrondi appliqués par bloc
+            let channels = self.channels as usize;
+            if let Ok(mut b) = self.buf.lock() {
+                if self.waiting && b.len() >= self.rate as usize * channels / 50 { self.waiting = false; }
+                if !self.waiting { let n = b.len().min(480 * channels); self.local.extend(b.drain(..n)); }
+            }
+            if self.local.is_empty() {
+                if !self.waiting { self.waiting = true; self.limiter.reset(); }
+                self.local.extend(std::iter::repeat(0.0).take(64 * channels));
+                return self.local.pop_front();
+            }
+            // Volume et crêtes traités par bloc
             let gain = f32::from_bits(self.voice.gain.load(Ordering::Relaxed));
             let mut peak = 0.0f32;
-            for x in self.local.iter_mut() { *x = limit(*x * gain); peak = peak.max(x.abs()); }
+            for x in self.local.iter_mut() { *x = self.limiter.run(*x * gain); peak = peak.max(x.abs()); }
             self.voice.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
         }
         self.local.pop_front()
@@ -194,10 +231,10 @@ fn listen(dev: &cpal::Device, noise: Arc<AtomicU8>, failed: Arc<AtomicBool>) -> 
     let buf = Arc::new(Mutex::new(VecDeque::with_capacity(8192)));
     let writer = buf.clone();
     // Environ 60 ms maximum pour limiter la latence
-    let max = cfg.sample_rate.0 as usize * cfg.channels as usize * 60 / 1000;
+    let max = cfg.sample_rate.0 as usize * cfg.channels as usize * 80 / 1000;
     let channels = cfg.channels as usize;
     // La réduction du bruit a son propre fil : le micro n'attend jamais le calcul
-    let (raw, heard) = mpsc::sync_channel::<Vec<f32>>(16);
+    let (raw, heard) = mpsc::sync_channel::<Vec<f32>>(32);
     {
         let (buf, noise, rate) = (buf.clone(), noise.clone(), cfg.sample_rate.0);
         std::thread::Builder::new().name("bruit".into()).spawn(move || clean(heard, buf, noise, rate, channels, max)).map_err(|e| e.to_string())?;
@@ -223,6 +260,8 @@ fn push(buf: &Mutex<VecDeque<f32>>, data: &[f32], channels: usize, max: usize) {
 fn clean(heard: mpsc::Receiver<Vec<f32>>, buf: Arc<Mutex<VecDeque<f32>>>, noise: Arc<AtomicU8>, rate: u32, channels: usize, max: usize) {
     let (mut cleaner, mut voice, mut out) = (None::<Cleaner>, Vec::new(), Vec::new());
     let mut told = false;
+    // Même priorité que la capture du micro : un jeu qui occupe le processeur ne hache pas la voix
+    unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); }
     loop {
         let block = match heard.recv_timeout(Duration::from_secs(1)) {
             Ok(block) => Some(block),
@@ -333,7 +372,7 @@ impl Audio {
         let (_, handle) = self.out.as_ref().ok_or("Sortie fermée")?;
         let sink = Sink::try_new(handle).map_err(|e| e.to_string())?;
         self.voice.gain.store(p.mic_volume.to_bits(), Ordering::Relaxed);
-        sink.append(Mic { buf: mic.buf, local: VecDeque::new(), channels: mic.channels, rate: mic.rate, voice: self.voice.clone() });
+        sink.append(Mic::new(mic.buf, mic.channels, mic.rate, self.voice.clone()));
         self.mic = Some((mic.stream, sink));
         Ok(())
     }
@@ -359,7 +398,7 @@ impl Audio {
         for pid in new {
             let Ok(sink) = Sink::try_new(handle) else { break };
             let tap = Tap::start(pid);
-            sink.append(Mic { buf: tap.samples.clone(), local: VecDeque::new(), channels: capture::CHANNELS, rate: capture::RATE, voice: Voice::default() });
+            sink.append(Mic::new(tap.samples.clone(), capture::CHANNELS, capture::RATE, Voice::default()));
             self.taps.insert(pid, (tap, sink));
         }
         message
@@ -440,10 +479,40 @@ mod tests {
     }
     #[test]
     fn voix_amplifiee_sans_depasser() {
-        assert_eq!(limit(0.5), 0.5);
-        assert_eq!(limit(-0.7), -0.7);
-        for x in [0.71, 1.0, 1.9, 9.7] { assert!(limit(x) > 0.7 && limit(x) <= 0.99 && limit(-x) == -limit(x)); }
-        assert!(limit(1.2) > limit(0.9));
+        let sine = |k: f32, hz: f32| (0..48_000).map(move |i| k * (i as f32 * hz * std::f32::consts::TAU / 48_000.0).sin());
+        // Une voix normale n'est pas touchée, à part les 2 ms de retard
+        let mut l = Limiter::new(48_000);
+        let out: Vec<f32> = sine(0.8, 440.0).map(|x| l.run(x)).collect();
+        assert!(out[96..].iter().zip(sine(0.8, 440.0)).all(|(a, b)| (a - b).abs() < 1e-6));
+        // Poussée 10 fois trop fort : jamais au-dessus du maximum, et la forme reste une sinusoïde
+        for (k, hz) in [(2.0, 440.0), (10.0, 440.0), (10.0, 100.0), (100.0, 220.0)] {
+            let mut l = Limiter::new(48_000);
+            let out: Vec<f32> = sine(k, hz).map(|x| l.run(x)).collect();
+            assert!(out.iter().all(|v| v.abs() <= 0.99));
+            let steady = &out[24_000..];
+            let (mut re, mut im, mut total) = (0.0f64, 0.0f64, 0.0f64);
+            for (i, v) in steady.iter().enumerate() {
+                let w = (i + 24_000 - 96) as f64 * hz as f64 * std::f64::consts::TAU / 48_000.0;
+                re += *v as f64 * w.cos(); im += *v as f64 * w.sin(); total += (*v as f64).powi(2);
+            }
+            let pure = 2.0 * (re * re + im * im) / steady.len() as f64 / total;
+            println!("RESULTAT volume x{k} à {hz} Hz : {:.2} % de grésillement", (1.0 - pure) * 100.0);
+            assert!(pure > 0.99, "x{k} : {pure}");
+            assert!(steady.iter().fold(0.0f32, |m, v| m.max(v.abs())) > 0.8);
+        }
+    }
+    /// La lecture attend d'avoir de l'avance : une file qui se vide ne hache pas la voix
+    #[test]
+    fn lecture_sans_hachage() {
+        let buf = Arc::new(Mutex::new(VecDeque::new()));
+        let mut mic = Mic::new(buf.clone(), 1, 48_000, Voice::default());
+        let mut take = |n: usize| (0..n).map(|_| mic.next().unwrap()).collect::<Vec<_>>();
+        assert!(take(640).iter().all(|v| *v == 0.0));
+        buf.lock().unwrap().extend(vec![0.5; 480]);
+        assert!(take(640).iter().all(|v| *v == 0.0), "pas assez d'avance");
+        buf.lock().unwrap().extend(vec![0.5; 960]);
+        let out = take(1440);
+        assert_eq!(out.iter().filter(|v| **v == 0.5).count(), 1440 - 96);
     }
     #[test]
     fn profil_recu_sans_chemin_reseau() {

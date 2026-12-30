@@ -1,0 +1,255 @@
+# Essai avant publication : tous les tests sur un vrai Windows, avec une carte son virtuelle.
+name: Essai 3.13
+
+on:
+  push:
+    branches: [essai-313]
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler les tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 jq
+          rustup target add x86_64-pc-windows-gnu
+          cd g3control
+          exe=$(CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc cargo test --no-run --release --bin g3control --target x86_64-pc-windows-gnu --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable')
+          mkdir ../sortie && cp "$exe" ../sortie/tests.exe
+          sh build.sh
+          cp target/x86_64-pc-windows-gnu/release/g3control.exe ../sortie/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests
+          path: sortie
+
+  essayer:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: .
+      - name: Tous les tests, puis ceux qui demandent un vrai Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tests.exe | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'tests en échec' }
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          curl.exe -sS -L --fail -o cable.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
+          Expand-Archive cable.zip cable -Force
+          foreach ($f in Get-ChildItem cable -Recurse -Include *.cat, *.sys) {
+            $cert = (Get-AuthenticodeSignature $f.FullName).SignerCertificate
+            if ($cert) { $m = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $m.Open('ReadWrite'); $m.Add($cert); $m.Close() }
+          }
+          $s = Get-AuthenticodeSignature cable/VBCABLE_Setup_x64.exe
+          Write-Host "signature du programme VB-CABLE : $($s.Status) $($s.SignerCertificate.Subject)"
+          $p = Start-Process (Resolve-Path cable/VBCABLE_Setup_x64.exe) -ArgumentList '-i', '-h' -WorkingDirectory cable -PassThru
+          if (-not $p.WaitForExit(150000)) { throw 'installation du câble sans réponse' }
+          foreach ($r in 'HKLM:', 'HKCU:') { foreach ($d in 'microphone', 'microphone\NonPackaged') {
+              $cle = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$d"
+              New-Item -Path $cle -Force | Out-Null; Set-ItemProperty -Path $cle -Name Value -Value Allow
+          } }
+          Restart-Service audiosrv -Force
+          Start-Sleep 10
+          ./tests.exe --ignored --nocapture --test-threads=1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'tests Windows en échec' }
+
+  # Le vrai installateur, fenêtre comprise, sur une machine sans câble : c'est G3 qui le télécharge et le pose
+  installateur:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: g3control/target/x86_64-pc-windows-gnu/release
+      - name: Installer comme une personne
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q g3control-installeur\MAONO_G3_Control.iss
+          if ($LASTEXITCODE -ne 0) { throw 'compilation de l''installateur' }
+          Start-Service audiosrv -ErrorAction SilentlyContinue
+          curl.exe -sS -L --fail -o cable.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip
+          Expand-Archive cable.zip cable -Force
+          foreach ($f in Get-ChildItem cable -Recurse -Include *.cat, *.sys) {
+            $cert = (Get-AuthenticodeSignature $f.FullName).SignerCertificate
+            if ($cert) { $m = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $m.Open('ReadWrite'); $m.Add($cert); $m.Close() }
+          }
+          function Cable { [bool](Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object FriendlyName -like '*VB-Audio*') }
+          if (Cable) { throw 'le câble est déjà là avant l''essai' }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Photo {
+            $z = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $b = New-Object System.Drawing.Bitmap $z.Width, $z.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($z.Left, $z.Top, 0, 0, $b.Size)
+            $b.Save("$PWD\fin.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          }
+          $setup = Start-Process g3control-installeur\sortie\MAONO_G3_Control_Setup.exe -PassThru
+          $clavier = New-Object -ComObject WScript.Shell
+          $limite = (Get-Date).AddMinutes(6)
+          while (-not $setup.HasExited) {
+            if ((Get-Date) -gt $limite) { Photo; Write-Host "IMAGE bloque $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\fin.jpg")))"; throw 'installateur bloqué' }
+            Start-Sleep 5
+            if ($clavier.AppActivate('Installation de G3 Control pour MAONO G3')) {
+              Start-Sleep 1
+              if (Cable) { Start-Sleep 8; Photo }
+              $clavier.SendKeys('{ENTER}')
+            }
+          }
+          if (Test-Path fin.jpg) { Write-Host "IMAGE fin $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\fin.jpg")))" }
+          Get-Process g3control -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Test-Path "$env:APPDATA\g3control\vbcable\VBCABLE_Setup_x64.exe")) { throw 'G3 n''a pas téléchargé le câble' }
+          Restart-Service audiosrv -Force
+          Start-Sleep 10
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\G3Control\g3control.exe" -ArgumentList '--has-cable' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'le câble n''est pas installé' }
+          Write-Host 'RESULTAT câble posé par l''installateur'
+
+  # La vraie fenêtre, redimensionnée dans tous les sens sur un vrai Windows
+  tailles:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: .
+      - name: Toutes les tailles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Text; using System.Runtime.InteropServices;
+          public static class W {
+              public delegate bool Each(IntPtr h, IntPtr p);
+              [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+              [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+              [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int h2, uint f);
+              [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+              [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, ref MINMAXINFO l);
+              [StructLayout(LayoutKind.Sequential)] public struct MINMAXINFO { public POINT Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
+              // La plus petite taille que la souris peut donner à la fenêtre
+              public static POINT Smallest(IntPtr h) { var i = new MINMAXINFO(); SendMessage(h, 0x24, IntPtr.Zero, ref i); return i.MinTrack; }
+              [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              public struct POINT { public int X, Y; }
+              public static IntPtr Main(uint pid) {
+                  IntPtr found = IntPtr.Zero;
+                  EnumWindows((h, p) => { uint id; GetWindowThreadProcessId(h, out id); var s = new StringBuilder(128); GetWindowText(h, s, 128); var t = s.ToString();
+                      if (id == pid && IsWindowVisible(h) && t.StartsWith("G3 Control") && !t.EndsWith("Menu")) { found = h; return false; }
+                      return true; }, IntPtr.Zero);
+                  return found;
+              }
+          }
+          '@
+          function Mo { [math]::Round((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($script:p.Id)").WorkingSetPrivate / 1MB, 1) }
+          function Client { $r = New-Object W+RECT; [void][W]::GetClientRect($script:h, [ref]$r); $r }
+          function Photo($nom) {
+            $z = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $b = New-Object System.Drawing.Bitmap $z.Width, $z.Height
+            $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
+            $k = [math]::Min(1.0, [double](960 / $z.Width))
+            $petit = New-Object System.Drawing.Bitmap $b, ([int]($z.Width * $k)), ([int]($z.Height * $k))
+            $petit.Save("$PWD/x.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Host "IMAGE $nom $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/x.jpg")))"
+            $g.Dispose(); $b.Dispose(); $petit.Dispose()
+          }
+          function Verifier($nom) {
+            Start-Sleep -Milliseconds 1500
+            $script:p.Refresh()
+            if ($script:p.HasExited) { throw "$nom : le programme s'est arrêté" }
+            if ([W]::IsHungAppWindow($script:h)) { throw "$nom : la fenêtre ne répond plus" }
+            $c = Client
+            Write-Host "RESULTAT $nom : fenêtre $($c.Right) x $($c.Bottom), RAM $(Mo) Mo"
+          }
+          # Clic sur un onglet : sa place suit le zoom du dessin (mêmes règles que ui::zoom)
+          function Onglet($decalage) {
+            $c = Client
+            $petit = [math]::Min([double]($c.Right / 920), [double]($c.Bottom / 600)); $grand = [math]::Min([double]($c.Right / 1040), [double]($c.Bottom / 640))
+            $z = if ($petit -lt 1) { $petit } elseif ($grand -gt 1) { 1 + ($grand - 1) * 0.75 } else { 1 }
+            $z = [math]::Floor([math]::Max(0.5, [math]::Min(3.0, [double]$z)) * 40 + 0.001) / 40
+            $pt = New-Object W+POINT; [void][W]::ClientToScreen($script:h, [ref]$pt)
+            $x = $pt.X + [int]($c.Right / 2 + $decalage * $z); $y = $pt.Y + [int](28 * $z)
+            [void][W]::SetForegroundWindow($script:h)
+            [void][W]::SetCursorPos($x - 3, $y); Start-Sleep -Milliseconds 150; [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 200
+            [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 600
+            [void][W]::SetCursorPos(3, 3)
+          }
+          function Taille($w, $h2) { [void][W]::SetWindowPos($script:h, [IntPtr]::Zero, 0, 0, $w, $h2, 0x14) }
+          $d = "$env:APPDATA\g3control"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          [IO.File]::WriteAllText("$d\profile.json", '{"welcome":false,"game_mode":false}')
+          [IO.File]::WriteAllText("$d\notes_vues.txt", '99.0')
+          $exe = (Resolve-Path g3control.exe).Path
+          foreach ($ecran in @(@(1024, 768), @(1920, 1080), @(3840, 2160), @(800, 600))) {
+            try { Set-DisplayResolution -Width $ecran[0] -Height $ecran[1] -Force | Out-Null } catch { Write-Host "RESULTAT écran $($ecran[0])x$($ecran[1]) refusé par la machine" ; continue }
+            Start-Sleep 3
+            $z = [System.Windows.Forms.Screen]::PrimaryScreen
+            $e = "$($z.Bounds.Width)x$($z.Bounds.Height)"
+            $script:p = Start-Process $exe -ArgumentList '--background' -PassThru
+            Start-Sleep 3
+            Start-Process $exe | Out-Null; Start-Sleep 5
+            $script:h = [W]::Main($script:p.Id)
+            if ($script:h -eq [IntPtr]::Zero) { throw "écran $e : la fenêtre ne s'ouvre pas" }
+            $r = New-Object W+RECT; [void][W]::GetWindowRect($script:h, [ref]$r)
+            Write-Host "RESULTAT écran $e, place libre $($z.WorkingArea.Width)x$($z.WorkingArea.Height) : la fenêtre s'ouvre en $($r.Left),$($r.Top) taille $($r.Right - $r.Left)x$($r.Bottom - $r.Top)"
+            # La fenêtre entière tient dans la place libre (7 pixels : bord invisible de Windows)
+            if (($r.Right - $r.Left) -gt $z.WorkingArea.Width + 16 -or ($r.Bottom - $r.Top) -gt $z.WorkingArea.Height + 16 -or $r.Top -lt -8) { throw "écran $e : la fenêtre dépasse" }
+            Verifier "$e ouverture"; Photo "$e-ouverture"
+            [void][W]::ShowWindow($script:h, 3); Verifier "$e agrandie"; Photo "$e-agrandie"
+            Onglet 20; Verifier "$e agrandie RGB"; Photo "$e-agrandie-rgb"
+            Onglet -80; Verifier "$e agrandie Soundboard"; Photo "$e-agrandie-sons"
+            [void][W]::ShowWindow($script:h, 9); Start-Sleep 1
+            $m = [W]::Smallest($script:h); Write-Host "RESULTAT $e taille minimale à la souris : $($m.X) x $($m.Y)"
+            if ($m.X -lt 500 -or $m.X -gt 600 -or $m.Y -lt 340 -or $m.Y -gt 420) { throw "$e : taille minimale inattendue" }
+            # Un autre programme peut forcer la fenêtre encore plus petit : elle doit tenir
+            Taille 1 1; Verifier "$e forcée à rien"
+            Taille $m.X $m.Y; Verifier "$e la plus petite possible"
+            $c = Client; if ($c.Right -lt 500 -or $c.Bottom -lt 300) { throw "$e : la fenêtre n'est pas revenue" }
+            Photo "$e-mini"
+            Onglet -195; Verifier "$e mini Mixage"; Photo "$e-mini-mixage"
+            Onglet 200; Verifier "$e mini Réglages"; Photo "$e-mini-reglages"
+            Taille 700 450; Onglet 20; Verifier "$e 700x450"; Photo "$e-700"
+            Taille 560 900; Verifier "$e haute et étroite"; Photo "$e-haute"
+            Taille 1600 420; Verifier "$e large et basse"; Photo "$e-large"
+            # 300 tailles au hasard à toute vitesse, en passant d'une page à l'autre
+            $hasard = New-Object Random 7
+            foreach ($i in 1..300) {
+              Taille ($hasard.Next(1, 2600)) ($hasard.Next(1, 1600))
+              if ($i % 25 -eq 0) { Onglet (@(-195, -80, 20, 110, 200)[$hasard.Next(0, 5)]) } else { Start-Sleep -Milliseconds 25 }
+              if ($i % 60 -eq 0) { [void][W]::ShowWindow($script:h, 6); Start-Sleep -Milliseconds 200; [void][W]::ShowWindow($script:h, 9); Start-Sleep -Milliseconds 200 }
+            }
+            Taille 900 600; Onglet -195; Verifier "$e après 300 tailles au hasard"
+            [void][W]::PostMessage($script:h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 8
+            $script:p.Refresh(); if ($script:p.HasExited) { throw "$e : la fermeture de la fenêtre a arrêté le programme" }
+            Write-Host "RESULTAT $e fenêtre fermée : RAM $(Mo) Mo"
+            Stop-Process -Id $script:p.Id -Force; Start-Sleep 2
+          }
+          if (Test-Path "$d\journal_hid.txt") { $j = Get-Content "$d\journal_hid.txt" | Select-String -Pattern 'plant|panic'; if ($j) { $j | Out-Host; throw 'plantage noté dans le journal' } }
+          Write-Host 'RESULTAT aucun plantage'

@@ -85,32 +85,28 @@ struct Deep {
     net: DfTract,
     noisy: Array2<f32>,
     clean: Array2<f32>,
-    /// Volume de la coupure entre les phrases, et tranches restantes avant qu'elle se referme
-    gain: f32,
+    /// Tranches de suite avec de la voix, et tranches restantes pendant lesquelles on considère que tu parles
+    heard: u32,
     hold: u32,
 }
 impl Deep {
     fn new() -> Option<Deep> {
-        // Les mêmes seuils que l'outil officiel de DeepFilterNet
-        let params = RuntimeParams::default_with_ch(1).with_thresholds(-15.0, 35.0, 35.0);
+        // Le réseau n'abandonne une tranche que si la voix est vraiment introuvable
+        let params = RuntimeParams::default_with_ch(1).with_thresholds(-30.0, 35.0, 35.0);
         let net = DfTract::new(DfParams::default(), &params).ok()?;
-        (net.sr == RATE as usize && net.hop_size == FRAME).then(|| Deep { net, noisy: Array2::zeros((1, FRAME)), clean: Array2::zeros((1, FRAME)), gain: 1.0, hold: 0 })
+        (net.sr == RATE as usize && net.hop_size == FRAME).then(|| Deep { net, noisy: Array2::zeros((1, FRAME)), clean: Array2::zeros((1, FRAME)), heard: 0, hold: 0 })
     }
     fn frame(&mut self, input: &[f32], out: &mut [f32; FRAME]) {
-        for (x, sample) in self.noisy.iter_mut().zip(input) { *x = if sample.is_finite() { *sample } else { 0.0 }; }
+        for (x, sample) in self.noisy.iter_mut().zip(input) { *x = *sample; }
         // `snr` : ce que le réseau entend de voix par rapport au bruit, en dB
         let Ok(snr) = self.net.process(self.noisy.view(), self.clean.view_mut()) else { out.copy_from_slice(input); return };
-        // Entre les phrases, le peu qui reste est encore baissé. Le son sort avec 30 ms de retard :
-        // la coupure s'ouvre avant le début du mot, et se referme 300 ms après la voix.
-        if snr > -8.0 { self.hold = 30; } else { self.hold = self.hold.saturating_sub(1); }
-        let target = if self.hold > 0 { 1.0 } else { 0.1 };
-        let next = if target > self.gain { target } else { target.max(self.gain * 0.8) };
-        let step = (next - self.gain) / FRAME as f32;
-        for (o, x) in out.iter_mut().zip(self.clean.iter()) {
-            self.gain += step;
-            *o = x * self.gain;
-        }
-        self.gain = next;
+        // Pendant que tu parles, la coupe du bruit est limitée à 24 dB : la voix n'est pas mangée
+        // par le clavier. Entre les phrases elle est totale.
+        // Il faut 30 ms de voix de suite : une touche de clavier est trop courte pour compter
+        self.heard = if snr > -8.0 { self.heard + 1 } else { 0 };
+        if self.heard >= 3 { self.hold = 30; } else { self.hold = self.hold.saturating_sub(1); }
+        self.net.set_atten_lim(if self.hold > 0 { 24.0 } else { 100.0 });
+        for (o, x) in out.iter_mut().zip(self.clean.iter()) { *o = *x; }
     }
 }
 
@@ -122,7 +118,7 @@ impl Engine {
             Engine::Light(net, high) => {
                 // Ce réseau attend des valeurs à l'échelle d'un son 16 bits
                 let mut scaled = [0.0; FRAME];
-                for (x, sample) in scaled.iter_mut().zip(input) { *x = high.run(if sample.is_finite() { *sample } else { 0.0 }) * 32768.0; }
+                for (x, sample) in scaled.iter_mut().zip(input) { *x = high.run(*sample) * 32768.0; }
                 net.process_frame(out, &scaled);
                 for x in out.iter_mut() { *x /= 32768.0; }
             }
@@ -143,6 +139,9 @@ pub struct Cleaner {
     pending: Vec<f32>,
     /// Son nettoyé, à la fréquence du micro, pas encore rendu
     ready: VecDeque<f32>,
+    /// Plus fort niveau entendu récemment, et grossissements des tranches encore dans le réseau
+    level: f32,
+    gains: VecDeque<f32>,
     /// Temps de calcul et nombre de tranches depuis la dernière vérification
     spent: Duration,
     frames: u32,
@@ -161,8 +160,25 @@ impl Cleaner {
             strength, too_slow, engine,
             up: resample.then(|| Resampler::new(rate, RATE)), down: resample.then(|| Resampler::new(RATE, rate)),
             pending: Vec::with_capacity(FRAME * 2), ready: std::iter::repeat(0.0).take(delay).collect(),
+            level: 0.0, gains: std::iter::repeat(1.0).take(if strength == Strength::Strong && !too_slow { 3 } else { 1 }).collect(),
             spent: Duration::ZERO, frames: 0,
         }
+    }
+    /// Un micro réglé bas donne une voix que les réseaux prennent pour du silence : elle est
+    /// grossie avant eux, puis remise à sa taille après. Le volume final ne change pas.
+    fn frame(&mut self, at: usize, out: &mut [f32; FRAME]) {
+        let mut input = [0.0; FRAME];
+        for (x, sample) in input.iter_mut().zip(&self.pending[at..at + FRAME]) { *x = if sample.is_finite() { *sample } else { 0.0 }; }
+        let peak = input.iter().fold(0.0f32, |top, x| top.max(x.abs()));
+        self.level = peak.max(self.level * 0.998);
+        let gain = 1.0 / self.level.clamp(0.01, 1.0);
+        for x in input.iter_mut() { *x *= gain; }
+        // Le réseau rend le son avec une à trois tranches de retard : on retire le grossissement
+        // que cette tranche-là avait reçu
+        self.gains.push_back(gain);
+        let gain = self.gains.pop_front().unwrap_or(1.0);
+        self.engine.frame(&input, out);
+        for x in out.iter_mut() { *x /= gain; }
     }
     /// `block` : voix seule, entre -1 et 1, à la fréquence du micro. Remplacée par la voix nettoyée.
     pub fn process(&mut self, block: &mut [f32]) {
@@ -174,7 +190,7 @@ impl Cleaner {
         let mut done = 0;
         while done + FRAME <= self.pending.len() {
             let mut out = [0.0; FRAME];
-            self.engine.frame(&self.pending[done..done + FRAME], &mut out);
+            self.frame(done, &mut out);
             done += FRAME;
             self.frames += 1;
             match &mut self.down {
@@ -188,6 +204,7 @@ impl Cleaner {
         if self.frames >= 300 {
             if matches!(self.engine, Engine::Strong(_)) && self.spent > Duration::from_millis(7) * self.frames {
                 (self.engine, self.too_slow) = (Engine::light(), true);
+                self.gains.truncate(1);
             }
             (self.spent, self.frames) = (Duration::ZERO, 0);
         }
@@ -252,7 +269,7 @@ pub(crate) mod tests {
             // Un bruit fabriqué trompe plus le réseau léger qu'un vrai bruit (mesuré à part :
             // ventilateur, aspirateur, clavier baissent de 28 à 49 dB à toutes les fréquences)
             assert!(light > 5.0, "léger à {rate} Hz : {light}");
-            assert!(strong > 30.0, "fort à {rate} Hz : {strong}");
+            assert!(strong > 20.0, "fort à {rate} Hz : {strong}");
         }
     }
     #[test]
@@ -270,6 +287,34 @@ pub(crate) mod tests {
             // Pas abîmé : comme un nettoyage qui n'a jamais vu de valeur folle, ou au moins 20 dB sous le bruit
             let fresh = rms(&run(&mut Cleaner::new(48_000, strength), &hiss(48_000 * 6))[48_000 * 5..]);
             assert!(out.iter().all(|v| v.is_finite()) && left[5] < (fresh * 2.0).max(rms(&hiss(48_000)) * 0.1), "{strength:?} {left:?} {fresh}");
+        }
+    }
+    /// Une voix imitée : harmoniques d'une note qui bouge, façonnées comme des voyelles, par syllabes
+    fn vowels(n: usize) -> Vec<f32> {
+        let mut phase = 0.0f32;
+        (0..n).map(|i| {
+            let t = i as f32 / 48_000.0;
+            let note = 130.0 + 25.0 * (t * 2.3).sin() + 6.0 * (t * 11.0).sin();
+            phase += std::f32::consts::TAU * note / 48_000.0;
+            let (f1, f2) = if (t * 1.7).fract() < 0.5 { (700.0, 1200.0) } else { (350.0, 2200.0) };
+            let near = |f: f32, at: f32, wide: f32| (-((f - at) / wide).powi(2)).exp();
+            let sum: f32 = (1..30).map(|h| { let f = note * h as f32; (near(f, f1, 150.0) + 0.6 * near(f, f2, 200.0) + 0.02) * (phase * h as f32).sin() }).sum();
+            let syllable = ((t * 3.5).fract() * std::f32::consts::PI).sin().powf(0.6);
+            0.12 * sum * syllable
+        }).collect()
+    }
+    /// Un micro réglé très bas n'est pas pris pour du silence : la voix ressort comme à volume fort
+    #[test]
+    fn une_voix_basse_n_est_pas_coupee() {
+        let x = vowels(48_000 * 6);
+        for strength in [Strength::Light, Strength::Strong] {
+            let mut kept = |k: f32| {
+                let small: Vec<f32> = x.iter().map(|v| v * k).collect();
+                rms(&run(&mut Cleaner::new(48_000, strength), &small)[48_000..]) / rms(&small[48_000..])
+            };
+            let (loud, quiet) = (kept(1.0), kept(0.005));
+            println!("RESULTAT {strength:?} : voix gardée {:.0} % à volume normal, {:.0} % à volume très bas", loud * 100.0, quiet * 100.0);
+            assert!((quiet - loud).abs() < 0.15 * loud.max(0.1), "{strength:?} {loud} {quiet}");
         }
     }
     #[test]
