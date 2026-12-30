@@ -24,6 +24,7 @@ Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque
 - **Voix hachée en jouant** : le nettoyage du bruit a maintenant la même priorité que le micro, un jeu qui occupe le processeur ne coupe plus ta voix.
 - **Micro réglé bas** : en « Fort », ta voix n'est plus effacée.
 - **Voix mangée par le clavier** : pendant que tu parles, le filtre est plus doux pour garder tes mots.
+- **Mots coupés** : la coupure entre les phrases est retirée. Un souffle continu s'entend un peu plus qu'en 3.12.
 
 ### Améliorations
 
