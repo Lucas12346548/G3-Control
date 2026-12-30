@@ -2,6 +2,7 @@
 mod auto;
 mod cable;
 mod capture;
+mod denoise;
 mod theme;
 mod engine;
 mod icons;

@@ -25,7 +25,7 @@ G3 Control est un projet indépendant. Il n'est ni affilié ni approuvé par MAO
 | --- | --- | --- |
 | Une piste par fader. Tu choisis des applications, un micro ou le volume principal. | Bouton sur la table ou à l'écran, avec le voyant rouge sur la table (réglable). | 4 pads avec ton son, un nom, un volume et une couleur. |
 | **🎙️ Micro** | **💡 Lumières** | **💾 Sauvegarde** |
-| Réduction du bruit sur deux niveaux, retour casque, et ta voix envoyée vers Discord avec les sons. | Anneau, pads, mix, boutons muet et actif, touches, luminosité, avec la table en 3D. | Un seul fichier à copier sur une clé USB pour retrouver tes réglages sur un autre PC. |
+| Réduction du bruit par réseau de neurones (Léger ou Fort), retour casque, et ta voix envoyée vers Discord avec les sons. | Anneau, pads, mix, boutons muet et actif, touches, luminosité, avec la table en 3D. | Un seul fichier à copier sur une clé USB pour retrouver tes réglages sur un autre PC. |
 
 Le volume changé dans Windows met à jour l'écran et la table. Le logiciel peut démarrer avec Windows et rester près de l'horloge.
 
@@ -77,6 +77,8 @@ Le mode jeu ferme la fenêtre quand un jeu passe en plein écran sur le même é
 ### Mixage
 
 Les quatre faders, les boutons Mute, la réduction du bruit, le monitoring et les quatre pads.
+
+Le bouton Bruit nettoie la voix que G3 envoie dans le câble virtuel. « Léger » (RNNoise) coûte très peu. « Fort » (DeepFilterNet 3) enlève beaucoup plus de bruit et demande un PC plus récent. Choisis « CABLE Output » comme micro dans Discord ou dans ton jeu. Le bouton de la table règle aussi le filtre matériel de la G3.
 
 Le bouton lien, à côté de Mute, envoie le son de la piste dans ton micro : tes amis entendent ta musique ou ta vidéo sur Discord. Il faut le câble virtuel. Coupe la suppression du bruit dans Discord, sinon il efface la musique. Sur « Volume principal », Discord n'est pas renvoyé.
 
@@ -270,6 +272,7 @@ Pour la mise à jour automatique, ajoute une seule fois le secret `UPDATE_SIGNIN
 1. Protocole USB : [KallePears/G3Mixer](https://github.com/KallePears/G3Mixer), complété par l'observation de MAONO Arena 3.3.2 pour l'interopérabilité.
 2. [VB-CABLE](https://vb-cable.com) est un logiciel de VB-Audio, donationware. Il n'est pas inclus dans ce dépôt.
 3. Police Ubuntu, licence dans `g3control/assets/UFL.txt`.
+4. Réduction du bruit : RNNoise, DeepFilterNet et tract, licences dans [LICENCES-TIERS.md](LICENCES-TIERS.md).
 
 ## Licence
 
