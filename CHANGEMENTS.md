@@ -17,6 +17,20 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.13
+
+### Corrections
+
+- **Voix hachée en jouant** : le nettoyage du bruit a maintenant la même priorité que le micro, un jeu qui occupe le processeur ne coupe plus ta voix.
+- **Micro réglé bas** : en « Fort », ta voix n'est plus effacée.
+- **Voix mangée par le clavier** : pendant que tu parles, le filtre est plus doux pour garder tes mots.
+- **Mots coupés** : la coupure entre les phrases est retirée. Un souffle continu s'entend un peu plus qu'en 3.12.
+
+### Améliorations
+
+- **Clavier** : entre tes phrases, il disparaît presque complètement en « Fort ».
+- **Qualité du micro** : le volume poussé fort ne fait plus grésiller la voix.
+
 ## Version 3.12
 
 ### Nouveautés
