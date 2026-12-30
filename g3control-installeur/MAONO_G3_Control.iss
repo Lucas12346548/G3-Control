@@ -1,7 +1,7 @@
 ; Installateur de G3 Control (logiciel indépendant pour la table MAONO G3).
 ; Il installe l'exécutable déjà compilé, sans modifier le logiciel.
 ; Compiler : ISCC.exe MAONO_G3_Control.iss   (après : python visuels.py)
-#define Version "3.11"
+#define Version "3.12"
 #define Exe "..\g3control\target\x86_64-pc-windows-gnu\release\g3control.exe"
 
 [Setup]
@@ -42,6 +42,7 @@ Source: "assets\*.bmp"; Flags: dontcopy
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 ; nom de fichier neuf : Windows ne ressort pas l'ancienne icône de sa mémoire
 Source: "..\g3control\icon.ico"; DestDir: "{app}"; DestName: "g3-logo-bleu.ico"; Flags: ignoreversion
+Source: "..\LICENCES-TIERS.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\G3 Control\G3 Control"; Filename: "{app}\g3control.exe"; IconFilename: "{app}\g3-logo-bleu.ico"

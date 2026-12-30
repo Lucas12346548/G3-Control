@@ -2,7 +2,8 @@ use rodio::cpal::{self, traits::{DeviceTrait, HostTrait, StreamTrait}};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
 use crate::capture::{self, Tap};
-use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Arc, Mutex}, time::Duration};
+use crate::denoise::{Cleaner, Strength};
+use std::{collections::{HashMap, HashSet, VecDeque}, time::Instant, fs, path::{Path, PathBuf}, sync::{mpsc, atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering}, Arc, Mutex}, time::Duration};
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Pad { pub name: String, pub file: Option<PathBuf>, pub volume: f32, pub color: [u8; 3] }
@@ -156,8 +157,8 @@ pub fn duration(path: &Path) -> Option<f32> {
 pub struct Mic { buf: Arc<Mutex<VecDeque<f32>>>, local: VecDeque<f32>, channels: u16, rate: u32, voice: Voice }
 /// Volume appliqué à la voix et niveau envoyé, partagés avec l'écran (nombres à virgule rangés en bits)
 #[derive(Clone)]
-pub struct Voice { gain: Arc<AtomicU32>, peak: Arc<AtomicU32> }
-impl Default for Voice { fn default() -> Self { Voice { gain: Arc::new(AtomicU32::new(1.0f32.to_bits())), peak: Default::default() } } }
+pub struct Voice { gain: Arc<AtomicU32>, peak: Arc<AtomicU32>, noise: Arc<AtomicU8> }
+impl Default for Voice { fn default() -> Self { Voice { gain: Arc::new(AtomicU32::new(1.0f32.to_bits())), peak: Default::default(), noise: Default::default() } } }
 /// Au-delà de 70 % du maximum les crêtes sont arrondies et ne le dépassent jamais. Sans cela la voix
 /// amplifiée dépasse le maximum, et c'est Windows qui choisit quoi en faire.
 pub fn limit(x: f32) -> f32 {
@@ -184,6 +185,66 @@ impl Source for Mic {
     fn channels(&self) -> u16 { self.channels }
     fn sample_rate(&self) -> u32 { self.rate }
     fn total_duration(&self) -> Option<Duration> { None }
+}
+
+/// Le micro ouvert : la voix, nettoyée si le bouton Bruit est allumé, arrive dans `buf`
+struct Heard { stream: cpal::Stream, buf: Arc<Mutex<VecDeque<f32>>>, channels: u16, rate: u32 }
+fn listen(dev: &cpal::Device, noise: Arc<AtomicU8>, failed: Arc<AtomicBool>) -> Result<Heard, String> {
+    let cfg = dev.default_input_config().map_err(|e| e.to_string())?.config();
+    let buf = Arc::new(Mutex::new(VecDeque::with_capacity(8192)));
+    let writer = buf.clone();
+    // Environ 60 ms maximum pour limiter la latence
+    let max = cfg.sample_rate.0 as usize * cfg.channels as usize * 60 / 1000;
+    let channels = cfg.channels as usize;
+    // La réduction du bruit a son propre fil : le micro n'attend jamais le calcul
+    let (raw, heard) = mpsc::sync_channel::<Vec<f32>>(16);
+    {
+        let (buf, noise, rate) = (buf.clone(), noise.clone(), cfg.sample_rate.0);
+        std::thread::Builder::new().name("bruit".into()).spawn(move || clean(heard, buf, noise, rate, channels, max)).map_err(|e| e.to_string())?;
+    }
+    let stream = dev.build_input_stream(&cfg, move |data: &[f32], _: &_| {
+        // Bruit sur « Arrêt » : la voix va tout droit. Sinon elle passe par le nettoyage ; si le PC
+        // prend du retard, le bloc est perdu plutôt que la voix retardée.
+        if noise.load(Ordering::Relaxed) == 0 { push(&writer, data, channels, max) }
+        else { let _ = raw.try_send(data.to_vec()); }
+    }, move |e| { eprintln!("micro : {e}"); failed.store(true, Ordering::Relaxed); }, None).map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(Heard { stream, buf, channels: cfg.channels, rate: cfg.sample_rate.0 })
+}
+/// Ajoute la voix à la file lue par la sortie, sans dépasser `max` valeurs de retard
+fn push(buf: &Mutex<VecDeque<f32>>, data: &[f32], channels: usize, max: usize) {
+    if let Ok(mut b) = buf.lock() {
+        b.extend(data.iter().copied());
+        while b.len() > max { for _ in 0..channels { b.pop_front(); } }
+    }
+}
+/// Fil de la réduction du bruit. Le réseau n'est chargé que si le bouton Bruit est allumé, et il
+/// est rendu dès qu'on l'éteint. S'arrête quand le micro est fermé.
+fn clean(heard: mpsc::Receiver<Vec<f32>>, buf: Arc<Mutex<VecDeque<f32>>>, noise: Arc<AtomicU8>, rate: u32, channels: usize, max: usize) {
+    let (mut cleaner, mut voice, mut out) = (None::<Cleaner>, Vec::new(), Vec::new());
+    let mut told = false;
+    loop {
+        let block = match heard.recv_timeout(Duration::from_secs(1)) {
+            Ok(block) => Some(block),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let Some(strength) = Strength::level(noise.load(Ordering::Relaxed)) else { cleaner = None; continue };
+        let Some(block) = block else { continue };
+        if cleaner.as_ref().map_or(true, |c| c.strength != strength) {
+            cleaner = Some(Cleaner::new(rate, strength));
+            crate::engine::journal(format!("réduction du bruit : {}", if strength == Strength::Light { "légère" } else { "forte" }));
+            // Ce qui est arrivé pendant le chargement du réseau est trop vieux
+            while heard.try_recv().is_ok() {}
+        }
+        let c = cleaner.as_mut().unwrap();
+        crate::denoise::mono(&block, channels, &mut voice);
+        c.process(&mut voice);
+        if c.too_slow && !told { told = true; crate::engine::journal("réduction forte impossible sur ce PC : la légère la remplace".into()); }
+        out.clear();
+        for x in &voice { out.extend(std::iter::repeat(*x).take(channels)); }
+        push(&buf, &out, channels, max);
+    }
 }
 
 /// Ouvre l'appareil qui porte ce nom. Seul celui-là est interrogé sur son format.
@@ -267,24 +328,13 @@ impl Audio {
     }
     fn start_mic(&mut self, p: &Profile) -> Result<(), String> {
         let dev = device(&p.input, true).ok_or("Micro introuvable")?;
-        let cfg = dev.default_input_config().map_err(|e| e.to_string())?.config();
-        let buf = Arc::new(Mutex::new(VecDeque::with_capacity(8192)));
-        let writer = buf.clone();
-        let failed = self.failed.clone();
-        // Environ 60 ms maximum pour limiter la latence
-        let max = cfg.sample_rate.0 as usize * cfg.channels as usize * 60 / 1000;
-        let stream = dev.build_input_stream(&cfg, move |data: &[f32], _: &_| {
-            if let Ok(mut b) = writer.lock() {
-                b.extend(data.iter().copied());
-                while b.len() > max { for _ in 0..cfg.channels { b.pop_front(); } }
-            }
-        }, move |e| { eprintln!("micro : {e}"); failed.store(true, Ordering::Relaxed); }, None).map_err(|e| e.to_string())?;
-        stream.play().map_err(|e| e.to_string())?;
+        self.voice.noise.store(p.noise, Ordering::Relaxed);
+        let mic = listen(&dev, self.voice.noise.clone(), self.failed.clone())?;
         let (_, handle) = self.out.as_ref().ok_or("Sortie fermée")?;
         let sink = Sink::try_new(handle).map_err(|e| e.to_string())?;
         self.voice.gain.store(p.mic_volume.to_bits(), Ordering::Relaxed);
-        sink.append(Mic { buf, local: VecDeque::new(), channels: cfg.channels, rate: cfg.sample_rate.0, voice: self.voice.clone() });
-        self.mic = Some((stream, sink));
+        sink.append(Mic { buf: mic.buf, local: VecDeque::new(), channels: mic.channels, rate: mic.rate, voice: self.voice.clone() });
+        self.mic = Some((mic.stream, sink));
         Ok(())
     }
     /// Fait correspondre les écoutes aux processus voulus. Rend un message en cas de refus.
@@ -344,6 +394,7 @@ impl Audio {
             for s in [&self.sinks[i], &self.echo[i]].into_iter().flatten() { s.set_volume(v); }
         }
         self.voice.gain.store(p.mic_volume.to_bits(), Ordering::Relaxed);
+        self.voice.noise.store(p.noise, Ordering::Relaxed);
     }
     /// Plus forte valeur envoyée à Discord depuis la dernière lecture (0 à 1)
     pub fn level(&self) -> f32 { f32::from_bits(self.voice.peak.swap(0, Ordering::Relaxed)) }
@@ -410,6 +461,64 @@ mod tests {
         let q = import_file(&file, &dir.join("sons")).unwrap();
         assert_eq!(q.paths.keys().collect::<Vec<_>>(), ["Spotify"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+    /// Le fil de nettoyage : autant de son en sortie qu'en entrée, sur toutes les voies, et le
+    /// niveau se change sans rouvrir le micro
+    #[test]
+    fn fil_de_reduction_du_bruit() {
+        let (raw, heard) = mpsc::sync_channel::<Vec<f32>>(16);
+        let buf = Arc::new(Mutex::new(VecDeque::new()));
+        let noise = Arc::new(AtomicU8::new(2));
+        let thread = { let (buf, noise) = (buf.clone(), noise.clone()); std::thread::spawn(move || clean(heard, buf, noise, 48_000, 2, usize::MAX)) };
+        let wait = |n: usize| { for _ in 0..600 { if buf.lock().unwrap().len() >= n { return true; } std::thread::sleep(Duration::from_millis(10)); } false };
+        for level in [2, 1, 2] {
+            noise.store(level, Ordering::Relaxed);
+            buf.lock().unwrap().clear();
+            // Le premier bloc charge le réseau, et ce qui attendait pendant ce temps est jeté
+            raw.send(vec![0.01; 960]).unwrap();
+            assert!(wait(960), "niveau {level}");
+            buf.lock().unwrap().clear();
+            for _ in 0..10 { raw.send(vec![0.01; 960]).unwrap(); }
+            assert!(wait(9600), "niveau {level}");
+            let b = buf.lock().unwrap();
+            assert_eq!(b.len(), 9600);
+            assert!(b.iter().collect::<Vec<_>>().chunks(2).all(|v| v[0] == v[1]));
+        }
+        drop(raw);
+        thread.join().unwrap();
+    }
+    /// Sur un vrai Windows avec le câble : du souffle est joué dans le câble, G3 l'écoute comme un
+    /// micro et le nettoie. Demande VB-CABLE.
+    #[test]
+    #[ignore]
+    fn bruit_enleve_sur_un_vrai_micro() {
+        let outputs = names(false);
+        let output = device(outputs.iter().find(|n| is_cable_in(n)).expect("câble absent"), false).unwrap();
+        let input = device(names(true).iter().find(|n| is_cable_out(n)).expect("câble absent"), true).unwrap();
+        let (_stream, handle) = OutputStream::try_from_device(&output).unwrap();
+        let sink = Sink::try_new(&handle).unwrap();
+        sink.append(rodio::buffer::SamplesBuffer::new(1, 48_000, crate::denoise::tests::hiss(48_000 * 40)));
+        let noise = Arc::new(AtomicU8::new(0));
+        let mic = listen(&input, noise.clone(), Arc::default()).unwrap();
+        println!("micro d'essai : {} Hz, {} voies", mic.rate, mic.channels);
+        let measure = |level: u8| {
+            noise.store(level, Ordering::Relaxed);
+            // Le temps de charger le réseau et qu'il se cale sur le bruit
+            let mut all = Vec::new();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(8) {
+                std::thread::sleep(Duration::from_millis(10));
+                let taken: Vec<f32> = mic.buf.lock().unwrap().drain(..).collect();
+                if start.elapsed() > Duration::from_secs(4) { all.extend(taken); }
+            }
+            let rms = (all.iter().map(|v| v * v).sum::<f32>() / all.len().max(1) as f32).sqrt();
+            println!("RESULTAT bruit niveau {level} : {:.1} dB, {:.2} s de son reçues en 4 s", 20.0 * rms.max(1e-9).log10(), all.len() as f32 / mic.rate as f32 / mic.channels as f32);
+            assert!(all.len() as f32 > mic.rate as f32 * mic.channels as f32 * 3.6, "son haché au niveau {level}");
+            20.0 * rms.max(1e-9).log10()
+        };
+        let (off, light, strong, again) = (measure(0), measure(1), measure(2), measure(0));
+        assert!(off > -45.0, "le câble ne transporte rien : {off}");
+        assert!(off - light > 5.0 && off - strong > 30.0 && (off - again).abs() < 3.0);
     }
     #[test]
     fn couleurs_des_pads() {

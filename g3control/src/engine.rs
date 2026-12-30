@@ -37,7 +37,7 @@ pub struct Shared {
     pub voice: f32,
     pub discord: Option<bool>,
 }
-pub enum Cmd { Level(usize, u8), Mute(usize), ToMic(usize), Assigned(usize), Release(usize, String), Play(usize), Stop, Reopen, Volumes, Device, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
+pub enum Cmd { Level(usize, u8), Mute(usize), ToMic(usize), Assigned(usize), Release(usize, String), Play(usize), Stop, Reopen, Volumes, Device, Clean, PadColors, Reconnect, Quit, LedTest(Option<usize>), Diag(usize), DiagSeen(usize, [bool; 4]) }
 
 // Protocole HID de la G3, tel que documenté par le projet KallePears/G3Mixer
 fn frame(cmd: u8, addr: u16, value: Option<u16>) -> [u8; 65] {
@@ -491,8 +491,23 @@ pub fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd>, wake: impl Fn()) {
                     if !r.1.is_empty() || s.msg != "Profil importé" { s.msg = r.1; }
                     crate::auto::sync(&mut s.p, audio.mic.is_some()); }
                 Cmd::Volumes => audio.volumes(&s.p),
+                // Le nettoyage du bruit se fait sur la voix que G3 envoie dans le câble : il faut donc qu'elle y passe
+                Cmd::Clean => {
+                    if !is_virtual(&s.p.output) || s.p.input.is_empty() || is_virtual(&s.p.input) {
+                        s.msg = "Bruit : il faut le câble virtuel et ton micro, à choisir dans la page Soundboard".into();
+                    } else {
+                        if !s.p.mic_on {
+                            s.p.mic_on = true;
+                            drop(std::mem::take(&mut audio));
+                            let r = Audio::open(&s.p); audio = r.0;
+                            if !r.1.is_empty() { s.msg = r.1; continue; }
+                            crate::auto::sync(&mut s.p, audio.mic.is_some());
+                        }
+                        s.msg = "Bruit : dans Discord ou le jeu, choisis le micro CABLE Output".into();
+                    }
+                }
                 Cmd::PadColors => if let Some(d) = &dev { pad_colors(d, &s.p); },
-                Cmd::Device => { if let Some(d) = &dev { settings(d, &s.p); sent_level = [None; 4]; sent_led = None; mute_leds(d, &s.p, &mut sent_led); } }
+                Cmd::Device => { audio.volumes(&s.p); if let Some(d) = &dev { settings(d, &s.p); sent_level = [None; 4]; sent_led = None; mute_leds(d, &s.p, &mut sent_led); } }
                 Cmd::Reconnect => { if let Some(d) = dev.take() { release(&d); } last_open = None; }
                 Cmd::Quit => { crate::auto::restore(&mut s.p); let _ = write_profile(&data_dir().join("profile.json"), &s.p);
                     if let Some(d) = &dev { release(d); } std::process::exit(0); }

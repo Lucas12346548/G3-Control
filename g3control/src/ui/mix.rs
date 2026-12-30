@@ -239,10 +239,11 @@ pub(super) fn page(ui: &mut Ui, body: Rect, s: &mut Shared, view: &mut View, ass
         let (kw, kh) = ((grid.width() - 10.0) / 2.0, (grid.height() - 20.0) / 3.0);
         let cell = |k: usize| Rect::from_min_size(grid.min + vec2((k % 2) as f32 * (kw + 10.0), (k / 2) as f32 * (kh + 10.0)), vec2(kw, kh));
         let noise = s.p.noise.min(2);
-        let state = if noise == 0 { "Arrêt".to_string() } else { format!("Niveau {noise}") };
-        if key(ui, cell(0), "noise", noise > 0, Icon::Mic, "Bruit", &state).on_hover_text("Réduction du bruit du micro : arrêt, niveau 1 léger, niveau 2 fort. Clique pour changer.").clicked() {
+        let state = ["Arrêt", "Léger", "Fort"][noise as usize];
+        if key(ui, cell(0), "noise", noise > 0, Icon::Mic, "Bruit", state).on_hover_text("Enlève le bruit de ta voix : arrêt, léger (vieux PC), fort (ventilateur, clavier, gens qui parlent). Dans Discord, choisis CABLE Output. Clique pour changer.").clicked() {
             s.p.noise = (noise + 1) % 3;
             cmds.push(Cmd::Device);
+            if s.p.noise > 0 { cmds.push(Cmd::Clean); }
         }
         let state = if s.p.monitor { "Activé" } else { "Coupé" };
         if key(ui, cell(1), "monitor", s.p.monitor, Icon::Headphones, "Retour casque", state).on_hover_text("Entendre ton micro directement dans le casque de la G3").clicked() {

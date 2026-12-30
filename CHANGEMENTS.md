@@ -17,6 +17,24 @@ Pour une nouvelle version, ajoute en haut :
 Garde seulement les catégories utiles. Une ligne sans "- " devient une remarque en petit.
 -->
 
+## Version 3.12
+
+### Nouveautés
+
+- **Réduction du bruit refaite** : G3 nettoie lui même ta voix avec un réseau de neurones. Ventilateur, clavier, aspirateur et bruits de fond disparaissent presque complètement.
+- **Deux niveaux** : « Léger » pour les vieux PC, « Fort » pour le meilleur résultat.
+- **Silence entre les phrases** : en « Fort », G3 baisse encore le bruit quand tu ne parles pas.
+
+### Améliorations
+
+- **Un clic suffit** : le bouton Bruit active aussi l'envoi de ta voix. Choisis « CABLE Output » comme micro dans Discord ou dans ton jeu.
+- **Tout reste sur ton PC** : rien n'est envoyé sur Internet.
+
+### Performances
+
+- Le réseau n'est chargé que quand Bruit est allumé. En « Fort », compte environ 50 Mo de mémoire en plus et un peu de processeur.
+- Le téléchargement est plus gros, environ 10 Mo de plus, à cause du réseau.
+
 ## Version 3.11
 
 ### Interface
